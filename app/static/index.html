@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>OM 35 工时与休息检查</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span class="mark-top">OM</span><span class="mark-num">35</span></div>
+        <div class="brand-text">
+          <h1>工时与休息检查</h1>
+          <p>Shipboard Work Hours &amp; Rest Periods · 离线填写与合规校验</p>
+        </div>
+      </div>
+
+      <div class="top-fields" aria-label="船舶与月份">
+        <label class="field field-ship">
+          <span class="field-label">船名 <em>Ship</em></span>
+          <input id="ship-name" type="text" maxlength="60" spellcheck="false" autocomplete="off" placeholder="例：ASL HAIPHONG">
+        </label>
+        <label class="field field-imo">
+          <span class="field-label">IMO <em>No.</em></span>
+          <input id="ship-imo" type="text" maxlength="24" spellcheck="false" autocomplete="off" placeholder="9963724">
+        </label>
+        <label class="field field-flag">
+          <span class="field-label">船旗 <em>Flag</em></span>
+          <input id="ship-flag" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="LIBERIA">
+        </label>
+        <div class="field field-date">
+          <span class="field-label">月份 <em>Month</em></span>
+          <div class="date-selects">
+            <select id="year" aria-label="年份"></select>
+            <select id="month" aria-label="月份"></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-sample" type="button" class="btn btn-ghost-light" title="重新载入原表示例（ASL HAIPHONG / 2026-11）">载入示例</button>
+        <button id="btn-clear" type="button" class="btn btn-ghost-light" title="清空所有人 V/X，保留人员、船舶与备注">清空工时</button>
+        <button id="btn-export" type="button" class="btn btn-primary" title="按原模板格式导出 Excel；检查结果只在界面提示">
+          <span class="btn-icon" aria-hidden="true">↓</span><span id="export-label">导出 Excel</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="summary-strip">
+      <div id="save-state" class="save-state"><span class="dot"></span><span class="save-text">正在载入…</span></div>
+      <div class="summary-center">
+        <div id="summary-pill" class="summary-pill"><span class="dot"></span><span>正在检查…</span></div>
+        <span class="summary-note">仅依据 V/X 与空白判定 · 红色行为违规发生日</span>
+      </div>
+      <div class="summary-right">
+        <span id="analysis-time" class="analysis-time">—</span>
+        <button id="btn-rules" type="button" class="link-btn">规则 A–E 说明</button>
+      </div>
+    </div>
+
+    <main class="layout">
+      <aside class="roster-panel card" aria-label="人员名单">
+        <div class="panel-head">
+          <div>
+            <h2>人员名单</h2>
+            <p>每人一张独立工作表</p>
+          </div>
+          <button id="btn-add-crew" type="button" class="btn btn-small btn-navy">＋ 添加</button>
+        </div>
+        <div id="roster-list" class="roster-list" role="list"></div>
+        <div class="roster-foot">
+          <span class="legend-dot v-dot"></span>V 工作
+          <span class="legend-dot x-dot"></span>X 加班
+          <span class="legend-dot r-dot"></span>空白 休息
+        </div>
+      </aside>
+
+      <section class="workspace" aria-label="填表与检查">
+        <div class="crew-head card">
+          <div class="crew-identity">
+            <div id="crew-avatar" class="crew-avatar" aria-hidden="true">MST</div>
+            <div class="crew-title-wrap">
+              <div class="crew-title-line">
+                <h2 id="crew-name">—</h2>
+                <span id="crew-rank" class="rank-tag">—</span>
+                <span id="crew-violation-chip" class="chip chip-pending">检查中…</span>
+              </div>
+              <p class="crew-sub">
+                <span id="crew-sheet">工作表：—</span>
+                <span class="sep">·</span>
+                <span id="crew-watch">WatchKeeper：N</span>
+                <span class="sep">·</span>
+                <span id="crew-range">在船日期：—</span>
+              </p>
+            </div>
+          </div>
+          <div class="crew-actions">
+            <button id="btn-remarks" type="button" class="btn btn-small btn-outline">备注</button>
+            <button id="btn-edit" type="button" class="btn btn-small btn-outline">编辑人员</button>
+            <button id="btn-delete" type="button" class="btn btn-small btn-outline-danger">删除</button>
+          </div>
+          <div id="crew-stats" class="crew-stats" aria-label="本页工时统计"></div>
+        </div>
+
+        <div class="toolbar card">
+          <div class="brush-group" role="group" aria-label="画笔">
+            <span class="toolbar-label">画笔</span>
+            <button type="button" class="brush-btn brush-v" data-brush="V" title="标记为工作 V（快捷键 V）"><span class="brush-sample">V</span>工作</button>
+            <button type="button" class="brush-btn brush-x" data-brush="X" title="标记为加班 X（快捷键 X）"><span class="brush-sample">X</span>加班</button>
+            <button type="button" class="brush-btn brush-rest" data-brush="0" title="清为空白即休息（快捷键 0 / Delete）"><span class="brush-sample"></span>休息 / 清空</button>
+          </div>
+          <div class="toolbar-hint">
+            <span class="hint-key">点击</span>或<span class="hint-key">按住拖动</span>连续填格
+            <span class="hint-sep">·</span>快捷键 <kbd>V</kbd> <kbd>X</kbd> <kbd>0</kbd>
+          </div>
+        </div>
+
+        <div class="grid-card card">
+          <div class="grid-head">
+            <div>
+              <h3>24 小时工作 / 休息记录</h3>
+              <p>每格 30 分钟；从左到右 00:00 → 23:30。点击格子按当前画笔填写，按住拖动可连填。</p>
+            </div>
+            <div class="grid-legend">
+              <span><i class="cell-demo v"></i>V 工作</span>
+              <span><i class="cell-demo x"></i>X 加班</span>
+              <span><i class="cell-demo rest"></i>空白 休息</span>
+              <span><i class="row-demo"></i>红色行 = 违规</span>
+            </div>
+          </div>
+          <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="工时表格，可滚动">
+            <table id="schedule-grid" class="schedule-grid">
+              <thead>
+                <tr><th class="corner" rowspan="2"><span>日期</span><small>DAY</small></th></tr>
+              </thead>
+              <tbody><tr><td class="loading-cell">正在载入…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="grid-foot">
+            <span id="grid-foot-note">紫色数字表示在船日期；灰色行不在船上，不参与检查与导出。</span>
+            <span class="grid-foot-hint">↕ 表内可上下滚动查看 24–30 日</span>
+          </div>
+        </div>
+
+        <div id="reasons-panel" class="reasons card">
+          <div class="reasons-head">
+            <div class="reasons-title">
+              <h3>违规原因</h3>
+              <p>每一条都给出规则、发生日期与具体窗口；点击可跳到对应人员与行。</p>
+            </div>
+            <div class="segmented" role="tablist" aria-label="原因筛选">
+              <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab">本页 <span id="reason-count-selected">0</span></button>
+              <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab">全部人员 <span id="reason-count-all">0</span></button>
+            </div>
+          </div>
+          <div id="reasons-body" class="reasons-body">
+            <div class="empty-state"><div class="empty-icon">…</div><h4>正在检查</h4><p>稍候，正在按规则 A–E 检查当前数据。</p></div>
+          </div>
+          <div class="reasons-foot">
+            <strong>E 分段口径：</strong>任意连续 24h 内，至少 10h 休息可由不超过两段组成且其中一段 ≥6h；按最长两段连续休息合计判断，短休不改变结论；连续工作 &gt;14h 直接违规。
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-foot">
+      <span>OM 35 · 工时与休息检查程序（离线本地版）</span>
+      <span>仅依据 V/X 判定，不替代船岸管理审核；检查结果只在界面提示，导出文件保持原模板格式。</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="fatal" class="fatal" hidden>
+    <div class="fatal-card">
+      <div class="fatal-mark">!</div>
+      <h2>程序未能正常载入</h2>
+      <p id="fatal-message">无法连接本地服务。</p>
+      <button type="button" class="btn btn-primary" onclick="location.reload()">重新载入</button>
+    </div>
+  </div>
+
+  <dialog id="crew-dialog" class="modal">
+    <form id="crew-form" class="modal-form" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow" id="crew-dialog-eyebrow">ROSTER · 人员</p>
+          <h3 id="crew-dialog-title">添加人员</h3>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="form-field">
+            <span>职位 <em>Rank</em></span>
+            <input id="f-rank" type="text" list="rank-list" maxlength="24" autocomplete="off" placeholder="如 MASTER / AB / OS">
+            <datalist id="rank-list"></datalist>
+          </label>
+          <label class="form-field">
+            <span>姓名 <em>Name</em></span>
+            <input id="f-name" type="text" maxlength="40" autocomplete="off" placeholder="如 WANG XIQIN">
+          </label>
+          <label class="form-field form-field-wide">
+            <span>工作表名 <em>Worksheet</em></span>
+            <input id="f-sheet" type="text" maxlength="31" autocomplete="off" placeholder="导出 Excel 中的页签名称">
+            <small>每人一张工作表；名称在文件内必须唯一，不能包含 : \ / ? * [ ] 等字符，也不能用 PAGE 1 / PAGE 3。</small>
+          </label>
+          <label class="form-field">
+            <span>值班 <em>WatchKeeper</em></span>
+            <select id="f-watch">
+              <option value="0">N — 不值班</option>
+              <option value="1">Y — 值班</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>上船日 <em>Sign on</em></span>
+            <select id="f-start"></select>
+          </label>
+          <label class="form-field">
+            <span>下船日 <em>Sign off</em></span>
+            <select id="f-end"></select>
+          </label>
+        </div>
+        <p class="form-hint">上船日之前、下船日之后的日期在 Excel 中保持空白，不参与检查；修改日期范围会清空范围外的旧 V/X 与备注。</p>
+        <div id="crew-error" class="form-error" hidden></div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" id="crew-delete" class="btn btn-small btn-outline-danger">删除人员</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-outline" data-close>取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="remarks-dialog" class="modal modal-wide">
+    <form id="remarks-form" class="modal-form" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow" id="remarks-eyebrow">REMARK · 备注</p>
+          <h3 id="remarks-title">备注</h3>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <p class="form-hint">对应 Excel 中每行的 Remark 栏（如航次、港口、作业记录），仅显示在船日期；可留空。备注不参与 V/X 合规检查。</p>
+        <div id="remarks-list" class="remarks-list"></div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" id="remarks-clear-btn" class="btn btn-small btn-outline">清空全部备注</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-outline" data-close>取消</button>
+        <button type="submit" class="btn btn-primary">保存备注</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="rules-dialog" class="modal modal-wide">
+    <div class="modal-form">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">RULEBOOK · 判定口径</p>
+          <h3>规则 A–E 说明</h3>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body" id="rules-body"></div>
+      <footer class="modal-foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-primary" data-close>知道了</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
