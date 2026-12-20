@@ -1,440 +1,1176 @@
-"""Workbook export tests: layout, formulas, dynamic sheets and sample data."""
-import copy
-import io
-import unittest
+"""Fidelity, dynamic-roster and data tests for the OM 35 workbook export.
 
-import openpyxl
+The assertions deliberately mix raw OOXML comparisons (zip bytes and
+ElementTree structure) with read-only openpyxl round-trips.  The exporter must
+be a byte-preserving OOXML editor, so comparing only openpyxl values would
+miss lost protection, conditional formatting, drawings or print settings.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import io
+import posixpath
+import re
+import unittest
+import zipfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
 from openpyxl import load_workbook
 
 from app import checker, workbook
 from app.checker import ValidationError
+from app.page1 import default_page1
 
-ROOT_SHEETS = [
-    "PAGE 1", "MASTER", "CO", "2O", "3O", "JO", "BSN", "AB HE", "AB XING",
-    "AB DING", "AB QI", "OS ZHANG", "DC ZHANG", "DC DUAN", "COOK", "PAGE 3",
+ROOT = Path(__file__).resolve().parent.parent
+TEMPLATE = ROOT / "app" / "assets" / "template.xlsx"
+TEMPLATE_SHA256 = "433b4c54bfc684aaef9b69a8e7bc20eafb0e4b30f6c82b576abd851b354fb7c9"
+
+NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+NS_DOC_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+NS_XML = "http://www.w3.org/XML/1998/namespace"
+
+TEMPLATE_SHEET_NAMES = [
+    "PAGE 1",
+    "MASTER ",
+    "CO",
+    "2O",
+    "3O ",
+    "JO",
+    "BSN ",
+    "AB HE",
+    "AB XING ",
+    "AB DING",
+    "AB QI",
+    "OS ZHANG",
+    "DC ZHANG",
+    "DC DUAN",
+    "COOK",
+    "PAGE 3",
 ]
+TEMPLATE_CREW = TEMPLATE_SHEET_NAMES[1:-1]
+SAMPLE_SOURCE_BY_TRIMMED = {name.strip(): name for name in TEMPLATE_CREW}
+CF_COUNTS = {
+    "MASTER ": 375,
+    "CO": 363,
+    "2O": 353,
+    "3O ": 375,
+    "JO": 355,
+    "BSN ": 375,
+    "AB HE": 375,
+    "AB XING ": 375,
+    "AB DING": 375,
+    "AB QI": 375,
+    "OS ZHANG": 375,
+    "DC ZHANG": 375,
+    "DC DUAN": 375,
+    "COOK": 375,
+}
+HEADER_TARGETS = {"B5", "Q5", "AA5", "AM5", "BA5", "BC5"}
+SHIP_TARGETS = {"B7", "X7", "AT7"}
+PAGE1_PREFIX = {
+    "B7": "Name of Ship :" + " " * 19,
+    "X7": "IMO Number:" + " " * 17,
+    "AT7": "Flag of Ship:" + " " * 13,
+}
+# openpyxl normalizes the absolute-reference dollars away from these read-only
+# properties (the raw OOXML refs remain '$A$1:$BC$53' / '$1:$28').
+PRINT_AREA = "A1:BC53"
+PRINT_TITLES = "1:28"
+
+
+def m(tag):
+    return "{" + NS_MAIN + "}" + tag
+
+
+def local(tag):
+    return tag.rsplit("}", 1)[-1]
 
 
 def blank_marks():
     return ["0" * 48 for _ in range(31)]
 
 
-def normalized(ship=None, year=2026, month=11, crew=None):
-    state = {
+def make_person(sheet, *, rank="AB", name="AB SAILOR", watchkeeper=False,
+                marks=None, remarks=None):
+    return {
+        "sheet": sheet,
+        "rank": rank,
+        "name": name,
+        "watchkeeper": watchkeeper,
+        "marks": copy.deepcopy(marks) if marks is not None else blank_marks(),
+        "remarks": copy.deepcopy(remarks) if remarks is not None else {},
+    }
+
+
+def make_state(*, ship=None, year=2026, month=11, crew=None):
+    return {
         "ship": ship or {"name": "TEST VESSEL", "imo": "1234567", "flag": "PANAMA"},
         "year": year,
         "month": month,
-        "crew": crew,
+        "crew": crew if crew is not None else [make_person("ONE")],
     }
-    return checker.normalize_state(state)
 
 
 def sample_state():
     return copy.deepcopy(checker.load_sample())
 
 
-def build(state):
+def build_package(state):
     raw = workbook.build_workbook(state)
-    wb = load_workbook(io.BytesIO(raw))
-    return raw, wb
+    return raw, zipfile.ZipFile(io.BytesIO(raw))
+
+
+def parse_xml(package, part):
+    return ET.fromstring(package.read(part))
+
+
+def resolve_target(target, base):
+    if target.startswith("/"):
+        return posixpath.normpath(target.lstrip("/"))
+    return posixpath.normpath(posixpath.join(base, target))
+
+
+def rels_path_for(part):
+    directory, name = posixpath.split(part)
+    return posixpath.join(directory, "_rels", name + ".rels")
+
+
+def workbook_sheets(package):
+    root = parse_xml(package, "xl/workbook.xml")
+    rels = {
+        rel.get("Id"): rel
+        for rel in parse_xml(package, "xl/_rels/workbook.xml.rels")
+    }
+    records = []
+    for element in root.find(m("sheets")):
+        rid = element.get("{" + NS_DOC_REL + "}id")
+        rel = rels[rid]
+        records.append(
+            {
+                "name": element.get("name"),
+                "sheetId": element.get("sheetId"),
+                "rid": rid,
+                "part": resolve_target(rel.get("Target", ""), "xl"),
+            }
+        )
+    return records
+
+
+def find_sheet(package, name):
+    for record in workbook_sheets(package):
+        if record["name"] == name:
+            return record
+    raise AssertionError("worksheet not found: " + repr(name))
+
+
+def defined_names(package):
+    root = parse_xml(package, "xl/workbook.xml")
+    container = root.find(m("definedNames"))
+    if container is None:
+        return []
+    records = []
+    for element in container:
+        local_index = element.get("localSheetId")
+        records.append(
+            {
+                "name": element.get("name"),
+                "local": int(local_index) if local_index is not None else None,
+                "text": element.text or "",
+            }
+        )
+    return records
+
+
+def selection_info(package):
+    workbook_root = parse_xml(package, "xl/workbook.xml")
+    active = [view.get("activeTab") for view in workbook_root.iter(m("workbookView"))]
+    selected = []
+    for record in workbook_sheets(package):
+        root = parse_xml(package, record["part"])
+        for view in root.iter(m("sheetView")):
+            if view.get("tabSelected") in ("true", "1"):
+                selected.append(record["name"])
+            break
+    return active, selected
+
+
+def related_parts(package, record):
+    result = {record["part"]}
+    rels_part = rels_path_for(record["part"])
+    names = set(package.namelist())
+    if rels_part not in names:
+        return result
+    result.add(rels_part)
+    for rel in parse_xml(package, rels_part):
+        if local(rel.tag) != "Relationship" or rel.get("TargetMode") == "External":
+            continue
+        target = resolve_target(
+            rel.get("Target", ""), posixpath.dirname(record["part"])
+        )
+        result.add(target)
+        drawing_rels = rels_path_for(target)
+        if drawing_rels in names:
+            result.add(drawing_rels)
+    return result
+
+
+def drawing_part_for_sheet(package, record):
+    rels_part = rels_path_for(record["part"])
+    if rels_part not in package.namelist():
+        return None
+    for rel in parse_xml(package, rels_part):
+        if rel.get("Type", "").endswith("/drawing") and rel.get("TargetMode") != "External":
+            return resolve_target(rel.get("Target", ""), posixpath.dirname(record["part"]))
+    return None
+
+
+def canonical(element):
+    text = element.text
+    if text is not None and not text.strip():
+        text = None
+    return (
+        element.tag,
+        tuple(sorted(element.attrib.items())),
+        text,
+        tuple(canonical(child) for child in element),
+    )
+
+
+def cell_map(root):
+    return {cell.get("r"): cell for cell in root.iter(m("c"))}
+
+
+def formula_cells(root):
+    return {
+        ref: cell
+        for ref, cell in cell_map(root).items()
+        if cell.find(m("f")) is not None
+    }
+
+
+def formula_texts(root):
+    return [
+        (cell.get("r"), cell.find(m("f")).text)
+        for cell in root.iter(m("c"))
+        if cell.find(m("f")) is not None
+    ]
+
+
+def column_number(letters):
+    number = 0
+    for letter in letters:
+        number = number * 26 + ord(letter) - 64
+    return number
+
+
+def is_managed_data_cell(ref):
+    match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
+    if match is None:
+        return False
+    row = int(match.group(2))
+    column = column_number(match.group(1))
+    return 8 <= row <= 39 and (column == 1 or 3 <= column <= 50 or column == 55)
 
 
 def print_range(ws):
-    """Sheet-qualified print areas are normalised to the cell range."""
     return str(ws.print_area).split("!")[-1].replace("$", "")
 
 
 def title_rows(ws):
-    return str(ws.print_title_rows).replace("$", "")
+    return str(ws.print_title_rows).split("!")[-1].replace("$", "")
+
+
+def assert_package_consistent(case, package):
+    """Independent package-level integrity checks (relationships + CT + names)."""
+    names = package.namelist()
+    parts = set(names)
+    case.assertIsNone(package.testzip())
+    case.assertEqual(len(names), len(parts), "duplicate zip entry names")
+
+    content_types = parse_xml(package, "[Content_Types].xml")
+    overrides = {}
+    defaults = {}
+    for element in content_types:
+        if local(element.tag) == "Override":
+            overrides[element.get("PartName", "").lstrip("/")] = element.get(
+                "ContentType", ""
+            )
+        elif local(element.tag) == "Default":
+            defaults[element.get("Extension", "").lower()] = element.get(
+                "ContentType", ""
+            )
+    for part_name, content_type in overrides.items():
+        case.assertIn(part_name, parts, "dangling content-type " + part_name)
+        case.assertTrue(content_type, "empty content-type for " + part_name)
+    for name in names:
+        if name == "[Content_Types].xml":
+            continue
+        extension = name.rsplit(".", 1)[-1].lower()
+        case.assertTrue(
+            name in overrides or extension in defaults,
+            "missing content type for " + name,
+        )
+
+    # Every relationship target must exist (no dangling sheet/drawing/image).
+    for name in names:
+        if not name.endswith(".rels"):
+            continue
+        directory = posixpath.dirname(name)
+        base = (
+            posixpath.dirname(directory)
+            if posixpath.basename(directory) == "_rels"
+            else directory
+        )
+        for rel in parse_xml(package, name):
+            if local(rel.tag) != "Relationship" or rel.get("TargetMode") == "External":
+                continue
+            target = resolve_target(rel.get("Target", ""), base)
+            case.assertIn(target, parts, name + " -> " + rel.get("Target", ""))
+
+    workbook_root = parse_xml(package, "xl/workbook.xml")
+    wb_rels = {
+        rel.get("Id"): rel
+        for rel in parse_xml(package, "xl/_rels/workbook.xml.rels")
+    }
+    sheet_elements = list(workbook_root.find(m("sheets")))
+    case.assertGreaterEqual(len(sheet_elements), 3)
+    for sheet in sheet_elements:
+        rid = sheet.get("{" + NS_DOC_REL + "}id")
+        case.assertIn(rid, wb_rels)
+        case.assertTrue(wb_rels[rid].get("Type", "").endswith("/worksheet"))
+    sheet_targets = {
+        resolve_target(rel.get("Target", ""), "xl")
+        for rel in wb_rels.values()
+        if rel.get("Type", "").endswith("/worksheet")
+    }
+    actual_sheet_parts = {
+        part for part in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", part)
+    }
+    case.assertEqual(actual_sheet_parts, sheet_targets)
+    for sheet_part in actual_sheet_parts:
+        case.assertIn(sheet_part, overrides)
+
+    drawing_parts = {
+        part for part in names if re.fullmatch(r"xl/drawings/drawing\d+\.xml", part)
+    }
+    referenced_drawings = set()
+    for name in names:
+        if not name.endswith(".rels"):
+            continue
+        directory = posixpath.dirname(name)
+        base = (
+            posixpath.dirname(directory)
+            if posixpath.basename(directory) == "_rels"
+            else directory
+        )
+        for rel in parse_xml(package, name):
+            if local(rel.tag) == "Relationship" and rel.get("Type", "").endswith("/drawing"):
+                referenced_drawings.add(resolve_target(rel.get("Target", ""), base))
+    case.assertEqual(drawing_parts, referenced_drawings)
+    for drawing_part in drawing_parts:
+        case.assertIn(drawing_part, overrides)
+
+    names_list = defined_names(package)
+    case.assertEqual(len(names_list), 3 * len(sheet_elements))
+    indices = set()
+    sheet_names = [element.get("name") for element in sheet_elements]
+    for record in names_list:
+        index = record["local"]
+        case.assertIsNotNone(index)
+        case.assertGreaterEqual(index, 0)
+        case.assertLess(index, len(sheet_names))
+        indices.add(index)
+        prefix, separator, ref = record["text"].rpartition("!")
+        case.assertEqual(separator, "!", record["text"])
+        if prefix.startswith("'") and prefix.endswith("'"):
+            prefix = prefix[1:-1].replace("''", "'")
+        case.assertEqual(prefix, sheet_names[index], record["text"])
+        if record["name"] in ("_xlnm.Print_Area", "_xlnm.Print_Titles"):
+            # Print areas vary by template sheet (PAGE 1/PAGE 3 are larger),
+            # so only require a non-empty absolute reference here.
+            case.assertTrue(ref.startswith("$"), record["text"])
+        elif record["name"] == "OLE_LINK1":
+            # PAGE 1's legacy OLE link points at B2; all other template sheets
+            # use D2. Both are original template quirks and are preserved.
+            case.assertEqual(ref, "$B$2" if index == 0 else "$D$2")
+    case.assertEqual(indices, set(range(len(sheet_names))))
 
 
 class SampleExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.template_bytes_before = TEMPLATE.read_bytes()
+        cls.template_hash_before = hashlib.sha256(cls.template_bytes_before).hexdigest()
         cls.state = sample_state()
-        cls.raw, cls.wb = build(cls.state)
-        cls.template = load_workbook(workbook.TEMPLATE_PATH)
+        cls.raw, cls.zip = build_package(cls.state)
+        cls.template_zip = zipfile.ZipFile(io.BytesIO(cls.template_bytes_before))
+        cls.template_sheets = workbook_sheets(cls.template_zip)
+        cls.output_sheets = workbook_sheets(cls.zip)
+        cls.template_hash_after = hashlib.sha256(TEMPLATE.read_bytes()).hexdigest()
+        cls.wb = load_workbook(io.BytesIO(cls.raw))
+        cls.wb_values = load_workbook(io.BytesIO(cls.raw), data_only=True)
+        cls.template_wb = load_workbook(io.BytesIO(cls.template_bytes_before))
 
-    def test_file_is_zip_and_reasonable_size(self):
+    @classmethod
+    def tearDownClass(cls):
+        cls.zip.close()
+        cls.template_zip.close()
+        cls.wb.close()
+        cls.wb_values.close()
+        cls.template_wb.close()
+
+    def test_template_is_untouched_and_hash_stable(self):
+        self.assertEqual(self.template_hash_before, TEMPLATE_SHA256)
+        self.assertEqual(self.template_hash_after, TEMPLATE_SHA256)
+        self.assertEqual(hashlib.sha256(TEMPLATE.read_bytes()).hexdigest(), TEMPLATE_SHA256)
+
+    def test_zip_integrity_order_and_only_expected_parts_change(self):
         self.assertTrue(self.raw.startswith(b"PK"))
-        self.assertGreater(len(self.raw), 200_000)
-        self.assertLess(len(self.raw), 5_000_000)
+        self.assertIsNone(self.zip.testzip())
+        self.assertEqual(self.zip.namelist(), self.template_zip.namelist())
+        self.assertEqual(len(self.zip.namelist()), 57)
+        changed = {
+            name
+            for name in self.template_zip.namelist()
+            if self.template_zip.read(name) != self.zip.read(name)
+        }
+        expected = {
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "[Content_Types].xml",
+        } | {f"xl/worksheets/sheet{number}.xml" for number in range(1, 16)}
+        self.assertEqual(changed, expected)
+        # The whole package (drawings, media, styles, theme, PAGE3, etc.) is
+        # preserved byte-for-byte unless it is one of the approved edits.
+        self.assertEqual(self.zip.read("xl/worksheets/sheet16.xml"), self.template_zip.read("xl/worksheets/sheet16.xml"))
+        self.assertEqual(self.zip.read("xl/media/image1.jpeg"), self.template_zip.read("xl/media/image1.jpeg"))
+        self.assertEqual(self.zip.read("xl/drawings/drawing15.xml"), self.template_zip.read("xl/drawings/drawing15.xml"))
+        self.assertEqual(self.zip.read("xl/styles.xml"), self.template_zip.read("xl/styles.xml"))
 
-    def test_sheet_order_and_names(self):
-        self.assertEqual(self.wb.sheetnames, ROOT_SHEETS)
+    def test_package_relationships_content_types_and_names_are_consistent(self):
+        assert_package_consistent(self, self.zip)
 
-    def test_page1_only_ship_fields_are_replaced(self):
-        p1 = self.wb["PAGE 1"]
-        tpl = self.template["PAGE 1"]
-        self.assertIn("ASL HAIPHONG", p1["B7"].value)
-        self.assertIn("9963724", p1["X7"].value)
-        self.assertIn("LIBERIA", p1["AT7"].value)
-        # Every other PAGE 1 cell must stay exactly as the template (manual).
-        for row in tpl.iter_rows():
-            for cell in row:
-                if cell.coordinate in {"B7", "X7", "AT7"}:
-                    continue
+    def test_sheet_order_names_and_selected_tab(self):
+        expected = ["PAGE 1"] + [person["sheet"] for person in self.state["crew"]] + ["PAGE 3"]
+        self.assertEqual(self.wb.sheetnames, expected)
+        self.assertEqual([record["name"] for record in self.output_sheets], expected)
+        self.assertEqual([record["name"] for record in self.template_sheets], TEMPLATE_SHEET_NAMES)
+        active, selected = selection_info(self.zip)
+        self.assertEqual(active, ["1"])
+        self.assertEqual(selected, ["MASTER"])
+        self.assertEqual(self.wb.active.title, "MASTER")
+
+    def test_openpyxl_roundtrip_calculation_flags_and_no_stale_results(self):
+        calculation = self.wb.calculation
+        self.assertTrue(calculation.fullCalcOnLoad)
+        self.assertEqual(calculation.calcMode, "auto")
+        # No old cached <v> values: a data-only read must not show a result
+        # until Excel recalculates.
+        for person in self.state["crew"]:
+            ws = self.wb_values[person["sheet"]]
+            self.assertIsNone(ws["AY8"].value)
+            self.assertIsNone(ws["BB37"].value)
+            self.assertEqual(self.wb[person["sheet"]]["AY8"].data_type, "f")
+        self.assertEqual(len(self.wb.sheetnames), 16)
+
+    def test_every_crew_header_field_for_sample(self):
+        ship = self.state["ship"]
+        for person in self.state["crew"]:
+            with self.subTest(sheet=person["sheet"]):
+                ws = self.wb[person["sheet"]]
+                self.assertEqual(ws["B5"].value, " " + ship["name"])
+                self.assertEqual(ws["Q5"].value, 9963724)
+                self.assertIsInstance(ws["Q5"].value, int)
+                self.assertEqual(ws["AA5"].value, person["rank"])
+                self.assertEqual(ws["AM5"].value, person["name"])
+                self.assertEqual(ws["BA5"].value, "30/11/2026")
                 self.assertEqual(
-                    cell.value,
-                    p1[cell.coordinate].value,
-                    f"PAGE 1 {cell.coordinate} changed unexpectedly",
+                    ws["BC5"].value,
+                    "WatchKeeper       " + ("Y" if person["watchkeeper"] else "N"),
                 )
-        self.assertEqual(len(p1._images), len(tpl._images))
-        self.assertEqual(len(p1.merged_cells.ranges), len(tpl.merged_cells.ranges))
-        self.assertEqual(print_range(p1), print_range(tpl))
+                self.assertEqual(ws["A40"].value, "TOTAL")
 
-    def test_page3_preserved(self):
-        p3 = self.wb["PAGE 3"]
-        tpl = self.template["PAGE 3"]
-        self.assertEqual(p3["A1"].value, tpl["A1"].value)
-        self.assertEqual(len(p3._images), 1)
-        self.assertEqual(len(p3.merged_cells.ranges), len(tpl.merged_cells.ranges))
-        self.assertEqual(print_range(p3), print_range(tpl))
-
-    def test_crew_layout_and_headers(self):
-        ws = self.wb["MASTER"]
-        self.assertEqual(ws["A5"].value, "M.V. ")
-        self.assertEqual(ws["B5"].value, " ASL HAIPHONG")
-        self.assertEqual(ws["N5"].value, "IMO No. ")
-        self.assertEqual(ws["Q5"].value, 9963724)
-        self.assertEqual(ws["AA5"].value, "MASTER")
-        self.assertEqual(ws["AM5"].value, "WANG XIQIN")
-        self.assertEqual(ws["BA5"].value, "30/11/2026")
-        self.assertEqual(ws["BC5"].value, "WatchKeeper       N")
-        self.assertEqual(len(ws.merged_cells.ranges), 65)
-        self.assertEqual(print_range(ws), "A1:BC53")
-        self.assertEqual(title_rows(ws), "1:28")
-
-    def test_all_crews_fill_every_day_of_the_month(self):
-        xing = self.wb["AB XING"]
-        self.assertEqual(xing["A8"].value, 1)
-        self.assertEqual(xing["A24"].value, 17)
-        self.assertEqual(xing["A25"].value, 18)
-        self.assertEqual(xing["A37"].value, 30)
-        self.assertIsNone(xing["A38"].value)
-        self.assertEqual(xing["BA5"].value, "30/11/2026")
-
-        ding = self.wb["AB DING"]
-        self.assertEqual(ding["A8"].value, 1)
-        self.assertEqual(ding["A23"].value, 16)
-        self.assertEqual(ding["A24"].value, 17)
-        self.assertEqual(ding["A37"].value, 30)
-        self.assertEqual(ding["BA5"].value, "30/11/2026")
-
-        three_o = self.wb["3O"]
-        self.assertEqual(three_o["A37"].value, 30)
-        self.assertIsNone(three_o["A38"].value)  # stray 31st day was clamped
-        self.assertEqual(three_o["BA5"].value, "30/11/2026")
-
-    def test_marks_roundtrip_and_rest_cells_are_blank(self):
+    def test_sample_marks_dates_and_remarks_cover_every_day(self):
         for person in self.state["crew"]:
             ws = self.wb[person["sheet"]]
             for day in range(1, 31):
                 row = day + 7
-                expected = person["marks"][day - 1]
-                for offset, ch in enumerate(expected):
+                self.assertEqual(ws.cell(row, 1).value, day, f"{person['sheet']} day {day}")
+                expected_marks = person["marks"][day - 1]
+                for offset, char in enumerate(expected_marks):
                     actual = ws.cell(row, 3 + offset).value
-                    if ch in ("V", "X"):
-                        self.assertEqual(actual, ch, f"{person['sheet']} day {day} slot {offset}")
+                    if char in ("V", "X"):
+                        self.assertEqual(actual, char, f"{person['sheet']} day {day} slot {offset}")
                     else:
                         self.assertIsNone(actual, f"{person['sheet']} day {day} slot {offset}")
+                self.assertEqual(
+                    ws.cell(row, 55).value,
+                    person["remarks"].get(str(day)),
+                    f"{person['sheet']} day {day} remark",
+                )
+            for row in (38, 39):
+                self.assertIsNone(ws.cell(row, 1).value)
+                self.assertIsNone(ws.cell(row, 55).value)
+                for column in range(3, 51):
+                    self.assertIsNone(ws.cell(row, column).value)
+
+    def test_all_131_formulas_match_template_exactly_and_have_no_cache(self):
+        for person in self.state["crew"]:
+            source_name = SAMPLE_SOURCE_BY_TRIMMED[person["sheet"]]
+            tpl_root = parse_xml(self.template_zip, find_sheet(self.template_zip, source_name)["part"])
+            out_root = parse_xml(self.zip, find_sheet(self.zip, person["sheet"])["part"])
+            tpl_formulas = formula_cells(tpl_root)
+            out_formulas = formula_cells(out_root)
+            self.assertEqual(len(tpl_formulas), 131, source_name)
+            self.assertEqual(len(out_formulas), 131, person["sheet"])
+            self.assertEqual(set(tpl_formulas), set(out_formulas))
+            tpl_cells = cell_map(tpl_root)
+            out_cells = cell_map(out_root)
+            for ref, tpl_cell in tpl_formulas.items():
+                with self.subTest(sheet=person["sheet"], cell=ref):
+                    tpl_f = tpl_cell.find(m("f"))
+                    out_cell = out_formulas[ref]
+                    out_f = out_cell.find(m("f"))
+                    self.assertEqual(out_f.text, tpl_f.text)
+                    self.assertEqual(out_f.attrib, tpl_f.attrib)
+                    self.assertEqual(out_cell.get("s"), tpl_cell.get("s"))
+                    self.assertIsNone(out_cell.find(m("v")))
+                    self.assertEqual([local(child.tag) for child in out_cell], ["f"])
+        # Explicit contract for the template formula quirks that are preserved
+        # (not rewritten): blank guard, 7-day windows and TOTAL sums.
+        master = parse_xml(self.zip, find_sheet(self.zip, "MASTER")["part"])
+        formulas = {cell.get("r"): cell.find(m("f")).text for cell in master.iter(m("c")) if cell.find(m("f")) is not None}
+        self.assertEqual(formulas["AY8"], 'IF(COUNTBLANK(C8:AX8)=48,"",COUNTIF(C8:AX8,"X")/2)')
+        self.assertEqual(formulas["AZ8"], 'IF(COUNTBLANK(C8:AX8)=48,"",COUNTBLANK(C8:AX8)/2)')
+        self.assertEqual(formulas["BA8"], 'IF(COUNTBLANK(C8:AX8)=48,"",(48-COUNTBLANK(C8:AX8))/2)')
+        self.assertEqual(formulas["BB8"], 'IF(COUNTBLANK(C8:AX8)=48,"",COUNTBLANK(C8:AX14)/2)')
+        self.assertEqual(formulas["BB31"], 'IF(COUNTBLANK(C31:AX31)=48,"",COUNTBLANK(C31:AX37)/2)')
+        self.assertEqual(formulas["BB32"], 'IF(COUNTBLANK(C32:AX32)=48,"",COUNTBLANK(C32:AX38)/2)')
+        self.assertEqual(formulas["BB38"], 'IF(COUNTBLANK(C38:AX38)=48,"",COUNTBLANK(C32:AX38)/2)')
+        self.assertEqual(formulas["BB39"], 'IF(COUNTBLANK(C39:AX39)=48,"",COUNTBLANK(C33:AX39)/2)')
+        self.assertNotIn("BB40", formulas)
+        self.assertEqual(formulas["AY40"], "SUM(AY8:AY39)")
+        self.assertEqual(formulas["AZ40"], "SUM(AZ8:AZ39)")
+        self.assertEqual(formulas["BA40"], "SUM(BA8:BA38)")
+
+    def test_sheet_structure_and_non_approved_cells_match_template(self):
+        for person in self.state["crew"]:
+            source_name = SAMPLE_SOURCE_BY_TRIMMED[person["sheet"]]
+            tpl_root = parse_xml(self.template_zip, find_sheet(self.template_zip, source_name)["part"])
+            out_root = parse_xml(self.zip, find_sheet(self.zip, person["sheet"])["part"])
+            # Every structural element (protection, views, columns, merges,
+            # conditional formatting, margins, page setup, drawing, etc.).
+            tpl_top = [(local(el.tag), canonical(el)) for el in tpl_root if local(el.tag) != "sheetData"]
+            out_top = [(local(el.tag), canonical(el)) for el in out_root if local(el.tag) != "sheetData"]
+            self.assertEqual(out_top, tpl_top, person["sheet"])
+            tpl_rows = {row.get("r"): row for row in tpl_root.find(m("sheetData"))}
+            out_rows = {row.get("r"): row for row in out_root.find(m("sheetData"))}
+            self.assertEqual(set(out_rows), set(tpl_rows))
+            for row_ref, tpl_row in tpl_rows.items():
+                self.assertEqual(dict(out_rows[row_ref].attrib), dict(tpl_row.attrib), f"{person['sheet']} row {row_ref}")
+            tpl_cells = cell_map(tpl_root)
+            out_cells = cell_map(out_root)
+            self.assertEqual(set(out_cells), set(tpl_cells), person["sheet"])
+            tpl_formula_refs = set(formula_cells(tpl_root))
+            for ref, tpl_cell in tpl_cells.items():
+                out_cell = out_cells[ref]
+                # Style and any non-type attributes survive on every changed cell.
+                for attribute in (set(tpl_cell.attrib) | set(out_cell.attrib)) - {"t"}:
+                    self.assertEqual(out_cell.get(attribute), tpl_cell.get(attribute), f"{person['sheet']} {ref} @{attribute}")
+                if ref in tpl_formula_refs:
+                    continue  # covered by the exact-formula test
+                if ref in HEADER_TARGETS or is_managed_data_cell(ref):
+                    continue  # covered by value tests
+                self.assertEqual(canonical(out_cell), canonical(tpl_cell), f"{person['sheet']} {ref}")
+
+    def test_cf_protection_print_merge_and_drawing_preserved(self):
+        for person in self.state["crew"]:
+            source_name = SAMPLE_SOURCE_BY_TRIMMED[person["sheet"]]
+            tpl_root = parse_xml(self.template_zip, find_sheet(self.template_zip, source_name)["part"])
+            out_root = parse_xml(self.zip, find_sheet(self.zip, person["sheet"])["part"])
+            with self.subTest(sheet=person["sheet"]):
+                out_cf = out_root.findall(m("conditionalFormatting"))
+                tpl_cf = tpl_root.findall(m("conditionalFormatting"))
+                self.assertEqual(len(out_cf), CF_COUNTS[source_name])
+                self.assertEqual([canonical(el) for el in out_cf], [canonical(el) for el in tpl_cf])
+                self.assertEqual(canonical(out_root.find(m("sheetProtection"))), canonical(tpl_root.find(m("sheetProtection"))))
+                self.assertEqual(out_root.find(m("sheetProtection")).get("sheet"), "true")
+                self.assertEqual(out_root.find(m("sheetProtection")).get("password"), "ce8b")
+                self.assertEqual(canonical(out_root.find(m("pageSetup"))), canonical(tpl_root.find(m("pageSetup"))))
+                self.assertEqual(canonical(out_root.find(m("pageMargins"))), canonical(tpl_root.find(m("pageMargins"))))
+                self.assertEqual(canonical(out_root.find(m("printOptions"))), canonical(tpl_root.find(m("printOptions"))))
+                self.assertEqual(canonical(out_root.find(m("mergeCells"))), canonical(tpl_root.find(m("mergeCells"))))
+                self.assertEqual(canonical(out_root.find(m("drawing"))), canonical(tpl_root.find(m("drawing"))))
+                self.assertIsNotNone(drawing_part_for_sheet(self.zip, find_sheet(self.zip, person["sheet"])))
+                ws = self.wb[person["sheet"]]
+                tpl_ws = self.template_wb[source_name]
+                self.assertTrue(ws.protection.sheet)
+                self.assertEqual(len(ws.merged_cells.ranges), 65)
+                self.assertEqual(print_range(ws), print_range(tpl_ws))
+                self.assertEqual(title_rows(ws), title_rows(tpl_ws))
+                for attribute in ("orientation", "paperSize", "fitToWidth", "fitToHeight"):
+                    self.assertEqual(getattr(ws.page_setup, attribute), getattr(tpl_ws.page_setup, attribute), attribute)
+        master_ws = self.wb["MASTER"]
+        self.assertEqual(print_range(master_ws), PRINT_AREA)
+        self.assertEqual(title_rows(master_ws), PRINT_TITLES)
+        self.assertEqual(master_ws.page_setup.orientation, "landscape")
+        self.assertEqual(master_ws.page_setup.paperSize, 9)
+        self.assertEqual(master_ws.page_setup.fitToWidth, 1)
+        self.assertEqual(master_ws.page_setup.fitToHeight, 0)
+
+    def test_page1_and_page3_preserved_except_three_ship_cells(self):
+        tpl_p1 = parse_xml(self.template_zip, "xl/worksheets/sheet1.xml")
+        out_p1 = parse_xml(self.zip, "xl/worksheets/sheet1.xml")
+        tpl_top = [(local(el.tag), canonical(el)) for el in tpl_p1 if local(el.tag) != "sheetData"]
+        out_top = [(local(el.tag), canonical(el)) for el in out_p1 if local(el.tag) != "sheetData"]
+        self.assertEqual(out_top, tpl_top)
+        tpl_cells = cell_map(tpl_p1)
+        out_cells = cell_map(out_p1)
+        self.assertEqual(set(tpl_cells), set(out_cells))
+        changed = {
+            ref for ref, tpl_cell in tpl_cells.items()
+            if canonical(tpl_cell) != canonical(out_cells[ref])
+        }
+        self.assertEqual(changed, SHIP_TARGETS)
+        p1 = self.wb["PAGE 1"]
+        tpl_ws = self.template_wb["PAGE 1"]
+        for ref, field in (("B7", "name"), ("X7", "imo"), ("AT7", "flag")):
+            self.assertEqual(p1[ref].value, PAGE1_PREFIX[ref] + self.state["ship"][field])
+        for row in tpl_ws.iter_rows():
+            for cell in row:
+                if cell.coordinate in SHIP_TARGETS:
+                    continue
+                self.assertEqual(p1[cell.coordinate].value, cell.value, cell.coordinate)
+        self.assertEqual(len(p1._images), 0)
+        self.assertEqual(len(p1.merged_cells.ranges), len(tpl_ws.merged_cells.ranges))
+        self.assertEqual(print_range(p1), print_range(tpl_ws))
+        p3 = self.wb["PAGE 3"]
+        tpl_p3 = self.template_wb["PAGE 3"]
+        self.assertEqual(len(p3._images), 1)
+        self.assertEqual(len(tpl_p3._images), 1)
+        self.assertEqual(len(p3.merged_cells.ranges), len(tpl_p3.merged_cells.ranges))
+        self.assertEqual(print_range(p3), print_range(tpl_p3))
+        self.assertEqual(self.zip.read("xl/worksheets/sheet16.xml"), self.template_zip.read("xl/worksheets/sheet16.xml"))
+
+
+class ContentAndDateTests(unittest.TestCase):
+    def test_special_names_leap_february_long_remark_and_xml_escaping(self):
+        names = [
+            "CAPTAIN'S DECK",
+            "海洋甲板部",
+            "A" * 31,
+            "NAME  TWO  SPACES",
+            "MIXED Case",
+        ]
+        ship = {
+            "name": 'M.V. <Ocean & "Star"> 测试',
+            "imo": "001234567890123456789012",
+            "flag": "中国 & <FLAG>",
+        }
+        marks0 = blank_marks()
+        marks0[0] = "V" * 5 + "X" * 7 + "0" * 36
+        marks0[28] = "X" * 48
+        long_remark = ("LONG<&\"'>" + "备注" * 245 + "END")[:500]
+        self.assertEqual(len(long_remark), 500)
+        crew = [
+            make_person(
+                names[0], rank="CAPTAIN", name="张三 & <二>", watchkeeper=True,
+                marks=marks0, remarks={"1": long_remark, "29": "最后一天"},
+            )
+        ] + [
+            make_person(name, rank="AB", name="SAILOR " + str(index + 2))
+            for index, name in enumerate(names[1:])
+        ]
+        state = make_state(ship=ship, year=2024, month=2, crew=crew)
+        raw, package = build_package(state)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            self.assertEqual(wb.sheetnames, ["PAGE 1"] + names + ["PAGE 3"])
+            assert_package_consistent(self, package)
+            active, selected = selection_info(package)
+            self.assertEqual(active, ["1"])
+            self.assertEqual(selected, [names[0]])
+            self.assertEqual(wb.active.title, names[0])
+
+            for name in names:
+                ws = wb[name]
+                self.assertEqual(ws["A8"].value, 1)
+                self.assertEqual(ws["A36"].value, 29)
+                self.assertEqual(ws["A37"].value, None)
+                self.assertEqual(ws["A38"].value, None)
+                self.assertEqual(ws["A39"].value, None)
+                self.assertEqual(ws["BA5"].value, "29/02/2024")
+                self.assertEqual(ws["B5"].value, " " + ship["name"])
+                self.assertEqual(ws["Q5"].value, ship["imo"])
+                self.assertIsInstance(ws["Q5"].value, str)
+                for row in (37, 38, 39):
+                    self.assertIsNone(ws.cell(row, 55).value)
+                    for column in range(3, 51):
+                        self.assertIsNone(ws.cell(row, column).value, f"{name} row {row} col {column}")
+            # Extra template rows beyond day 29 held old template marks: they
+            # are cleared for the blank crew as well as for the marks crew.
+            for name in names[1:]:
+                ws = wb[name]
+                for row in (36, 37, 38, 39):
+                    # Row 36 is leap day 29 (A36 == 29); only its marks and
+                    # remarks must be blank for this marks-less crew.
+                    if row >= 37:
+                        self.assertIsNone(ws.cell(row, 1).value)
+                    for column in range(3, 51):
+                        self.assertIsNone(ws.cell(row, column).value, f"{name} row {row} col {column}")
+                    self.assertIsNone(ws.cell(row, 55).value)
+
+            first = wb[names[0]]
+            for slot in range(48):
+                expected = "V" if slot < 5 else ("X" if slot < 12 else None)
+                self.assertEqual(first.cell(8, 3 + slot).value, expected)
+            for slot in range(48):
+                self.assertEqual(first.cell(36, 3 + slot).value, "X")
+            self.assertEqual(first["BC8"].value, long_remark)
+            self.assertEqual(first["BC36"].value, "最后一天")
+            self.assertIsNone(first["BC9"].value)
+            self.assertEqual(first["BC5"].value, "WatchKeeper       Y")
+            self.assertEqual(wb[names[1]]["BC5"].value, "WatchKeeper       N")
+
+            # PAGE 1 replaces only the three value cells, retaining labels,
+            # exact spacing, comments/text and all other content.
+            page1 = wb["PAGE 1"]
+            for ref, field in (("B7", "name"), ("X7", "imo"), ("AT7", "flag")):
+                self.assertEqual(page1[ref].value, PAGE1_PREFIX[ref] + ship[field])
+            tpl_p1 = parse_xml(zipfile.ZipFile(TEMPLATE), "xl/worksheets/sheet1.xml")
+            out_p1 = parse_xml(package, "xl/worksheets/sheet1.xml")
+            tpl_cells = cell_map(tpl_p1)
+            out_cells = cell_map(out_p1)
+            self.assertEqual(
+                {ref for ref in tpl_cells if canonical(tpl_cells[ref]) != canonical(out_cells[ref])},
+                SHIP_TARGETS,
+            )
+            self.assertEqual(
+                [(local(el.tag), canonical(el)) for el in out_p1 if local(el.tag) != "sheetData"],
+                [(local(el.tag), canonical(el)) for el in tpl_p1 if local(el.tag) != "sheetData"],
+            )
+            wb.close()
+        finally:
+            package.close()
+
+    def test_february_28_clears_old_template_tail_and_keeps_leading_zero_imo(self):
+        marks = blank_marks()
+        marks[27] = "V" * 30 + "0" * 18  # day 28
+        state = make_state(
+            ship={"name": "FEB 2026", "imo": "0012345", "flag": "CHINA"},
+            year=2026,
+            month=2,
+            crew=[make_person("3O", rank="OS", name="FEB SAILOR", marks=marks, remarks={"28": "feb last"})],
+        )
+        raw, package = build_package(state)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            self.assertEqual(wb.sheetnames, ["PAGE 1", "3O", "PAGE 3"])
+            assert_package_consistent(self, package)
+            ws = wb["3O"]
+            self.assertEqual(ws["A35"].value, 28)
+            for row in (36, 37, 38, 39):
+                self.assertIsNone(ws.cell(row, 1).value, f"A{row}")
+            self.assertEqual(ws["C35"].value, "V")
+            self.assertEqual(ws["AF35"].value, "V")
+            self.assertIsNone(ws["AG35"].value)
+            self.assertEqual(ws["BC35"].value, "feb last")
+            for row in list(range(8, 35)) + list(range(36, 40)):
+                self.assertIsNone(ws.cell(row, 55).value, f"BC{row}")
+                for column in range(3, 51):
+                    self.assertIsNone(ws.cell(row, column).value, f"row {row} col {column}")
+            self.assertEqual(ws["BA5"].value, "28/02/2026")
+            self.assertEqual(ws["Q5"].value, "0012345")
+            self.assertIsInstance(ws["Q5"].value, str)
+            self.assertTrue(wb["PAGE 1"]["X7"].value.endswith("0012345"))
+            self.assertIn("0012345", wb["PAGE 1"]["X7"].value)
+            rec = find_sheet(package, "3O")
+            formulas = formula_cells(parse_xml(package, rec["part"]))
+            self.assertEqual(len(formulas), 131)
+            self.assertIn("AY39", formulas)
+            self.assertTrue(all(cell.find(m("v")) is None for cell in formulas.values()))
+            self.assertEqual(selection_info(package), (["1"], ["3O"]))
+            self.assertEqual(wb.active.title, "3O")
+            wb.close()
+        finally:
+            package.close()
+
+    def test_31_day_december_writes_day_31_and_clears_spare_row(self):
+        marks = blank_marks()
+        marks[30] = "V" * 30 + "0" * 18
+        state = make_state(
+            ship={"name": "DEC SHIP", "imo": "9999999", "flag": "PANAMA"},
+            year=2026,
+            month=12,
+            crew=[make_person("COOK", rank="C/COOK", name="DEC SAILOR", marks=marks, remarks={"31": "new year eve"})],
+        )
+        raw, package = build_package(state)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            self.assertEqual(wb.sheetnames, ["PAGE 1", "COOK", "PAGE 3"])
+            assert_package_consistent(self, package)
+            ws = wb["COOK"]
+            self.assertEqual(ws["A37"].value, 30)
+            self.assertEqual(ws["A38"].value, 31)
+            self.assertIsNone(ws["A39"].value)
+            self.assertEqual(ws["C38"].value, "V")
+            self.assertEqual(ws["AF38"].value, "V")
+            self.assertIsNone(ws["AG38"].value)
+            self.assertEqual(ws["BC38"].value, "new year eve")
+            self.assertEqual(ws["BA5"].value, "31/12/2026")
+            for row in range(8, 38):
+                for column in range(3, 51):
+                    self.assertIsNone(ws.cell(row, column).value, f"row {row} col {column}")
+            for column in [1] + list(range(3, 51)) + [55]:
+                self.assertIsNone(ws.cell(39, column).value)
+            self.assertEqual(ws["AY40"].value, "=SUM(AY8:AY39)")
+            self.assertEqual(ws["AZ40"].value, "=SUM(AZ8:AZ39)")
+            self.assertEqual(ws["BA40"].value, "=SUM(BA8:BA38)")
+            self.assertEqual(ws["BB38"].value, '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTBLANK(C32:AX38)/2)')
+            self.assertIsNone(ws["BB40"].value)
             self.assertEqual(ws["A40"].value, "TOTAL")
-
-    def test_ab_ding_partial_marks_are_not_lost(self):
-        # Regression: AB DING's first work day is the 17th (row 24).
-        person = next(c for c in self.state["crew"] if c["sheet"] == "AB DING")
-        ws = self.wb["AB DING"]
-        row = 24
-        expected = person["marks"][16]
-        roundtrip = "".join(
-            (ws.cell(row, 3 + i).value or "0") for i in range(48)
-        )
-        self.assertEqual(roundtrip, expected)
-        self.assertGreater(sum(ch in "VX" for ch in roundtrip), 0)
-        self.assertEqual(ws["A24"].value, 17)
-
-    def test_formulas_for_full_month_and_boundaries(self):
-        ws = self.wb["MASTER"]
-        self.assertEqual(
-            ws["AY8"].value,
-            '=COUNTIF(C8:AX8,"X")/2',
-        )
-        self.assertEqual(
-            ws["AZ8"].value, '=COUNTBLANK(C8:AX8)/2'
-        )
-        self.assertEqual(
-            ws["BA8"].value, '=(48-COUNTBLANK(C8:AX8))/2'
-        )
-        # Day 1 uses rows 8..14; day 17 uses rows 24..30.
-        self.assertEqual(
-            ws["BB8"].value, '=COUNTBLANK(C8:AX14)/2'
-        )
-        self.assertEqual(
-            ws["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
-        )
-        # Day 25 would run past the 30-day month: use the last 7 days (rows
-        # 31..37 = days 24..30) instead of including blank rows.
-        self.assertEqual(
-            ws["BB31"].value, '=COUNTBLANK(C31:AX37)/2'
-        )
-        self.assertEqual(
-            ws["BB37"].value, '=COUNTBLANK(C31:AX37)/2'
-        )
-        # Spare rows beyond the month still stay blank.
-        self.assertEqual(
-            ws["AY38"].value,
-            '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTIF(C38:AX38,"X")/2)',
-        )
-        self.assertEqual(
-            ws["AZ38"].value,
-            '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTBLANK(C38:AX38)/2)',
-        )
-        self.assertIsNone(ws["BB40"].value)
-        self.assertEqual(ws["AY40"].value, "=SUM(AY8:AY39)")
-        self.assertEqual(ws["AZ40"].value, "=SUM(AZ8:AZ39)")
-        self.assertEqual(ws["BA40"].value, "=SUM(BA8:BA39)")
-
-    def test_seven_day_windows_use_the_full_month_for_every_crew(self):
-        xing = self.wb["AB XING"]
-        self.assertEqual(
-            xing["BB19"].value, '=COUNTBLANK(C19:AX25)/2'
-        )
-        self.assertEqual(
-            xing["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
-        )
-        # AB XING days 18..30 have no V/X at all. With "blank = rest" they
-        # must still count as 24h rest, not display blank.
-        self.assertEqual(xing["A25"].value, 18)
-        self.assertEqual(xing["AY25"].value, '=COUNTIF(C25:AX25,"X")/2')
-        self.assertEqual(xing["AZ25"].value, '=COUNTBLANK(C25:AX25)/2')
-        self.assertEqual(xing["BA25"].value, '=(48-COUNTBLANK(C25:AX25))/2')
-        self.assertEqual(xing["BB25"].value, '=COUNTBLANK(C25:AX31)/2')
-        ding = self.wb["AB DING"]
-        self.assertEqual(
-            ding["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
-        )
-        self.assertEqual(
-            ding["BB37"].value, '=COUNTBLANK(C31:AX37)/2'
-        )
-        self.assertEqual(ding["A8"].value, 1)
-        self.assertEqual(ding["A23"].value, 16)
-
-    def test_conditional_formatting_is_the_three_original_rules(self):
-        for name in ROOT_SHEETS[1:-1]:
-            with self.subTest(sheet=name):
-                ws = self.wb[name]
-                formatting = list(ws.conditional_formatting)
-                self.assertEqual(len(formatting), 3)
-                by_range = {str(item.sqref): item.rules for item in formatting}
-                self.assertEqual(set(by_range), {"C8:AX39", "BB8:BB39", "AZ8:AZ39"})
-                x_rule = by_range["C8:AX39"][0]
-                self.assertEqual(x_rule.type, "cellIs")
-                self.assertEqual(x_rule.operator, "equal")
-                self.assertEqual(x_rule.formula, ['"X"'])
-                self.assertEqual(x_rule.dxf.font.color.rgb, "FF0000FF")
-                bb_rule = by_range["BB8:BB39"][0]
-                self.assertEqual(bb_rule.type, "expression")
-                self.assertEqual(bb_rule.formula, ["BB8<77"])
-                self.assertEqual(bb_rule.dxf.font.color.rgb, "FFFF0000")
-                az_rule = by_range["AZ8:AZ39"][0]
-                self.assertEqual(az_rule.formula, ["AZ8<10"])
-
-    def test_calculation_and_print_settings(self):
-        self.assertTrue(self.wb.calculation.fullCalcOnLoad)
-        self.assertEqual(self.wb.calculation.calcMode, "auto")
-        ws = self.wb["2O"]
-        self.assertEqual(ws.page_setup.orientation, "landscape")
-        self.assertEqual(ws.page_setup.paperSize, 9)
-        self.assertEqual(ws.page_setup.fitToWidth, 1)
-        self.assertEqual(ws.page_setup.fitToHeight, 0)
-
-    def test_remarks_are_exported_on_the_right_day(self):
-        state = sample_state()
-        crew = state["crew"][0]
-        crew["remarks"] = {"1": "first day note", "17": "mid month"}
-        state["crew"] = [crew]
-        _, wb = build(state)
-        ws = wb[crew["sheet"]]
-        self.assertEqual(ws["BC8"].value, "first day note")
-        self.assertEqual(ws["BC24"].value, "mid month")
-        self.assertIsNone(ws["BC25"].value)
+            rec = find_sheet(package, "COOK")
+            formulas = formula_cells(parse_xml(package, rec["part"]))
+            self.assertEqual(len(formulas), 131)
+            self.assertTrue(all(cell.find(m("v")) is None for cell in formulas.values()))
+            self.assertEqual(selection_info(package), (["1"], ["COOK"]))
+            self.assertEqual(wb.active.title, "COOK")
+            wb.close()
+        finally:
+            package.close()
 
 
 class DynamicRosterTests(unittest.TestCase):
-    def test_two_people_only_keep_their_sheets(self):
-        state = sample_state()
-        state["ship"] = {"name": "TEST VESSEL", "imo": "1234567", "flag": "PANAMA"}
-        first = copy.deepcopy(state["crew"][0])
-        second = copy.deepcopy(state["crew"][1])
-        first.update(sheet="ALPHA", rank="MASTER", name="ZHANG SAN", remarks={}, marks=blank_marks())
-        second.update(sheet="BETA", rank="CO", name="LI SI", remarks={}, marks=blank_marks())
-        state["crew"] = [first, second]
-        _, wb = build(state)
-        self.assertEqual(wb.sheetnames, ["PAGE 1", "ALPHA", "BETA", "PAGE 3"])
-        alpha, beta = wb["ALPHA"], wb["BETA"]
-        self.assertEqual(alpha["AM5"].value, "ZHANG SAN")
-        self.assertEqual(beta["AM5"].value, "LI SI")
-        self.assertEqual(beta["A8"].value, 1)
-        self.assertEqual(beta["A37"].value, 30)
-        self.assertEqual(beta["BA5"].value, "30/11/2026")
-        self.assertEqual(len(beta.merged_cells.ranges), 65)
-        self.assertEqual(len(list(beta.conditional_formatting)), 3)
-        self.assertEqual(print_range(beta), "A1:BC53")
-        self.assertEqual(len(wb["PAGE 3"]._images), 1)
-        self.assertEqual(len(wb["PAGE 1"]._images), 0)
-        self.assertTrue(wb["PAGE 1"]["B7"].value.startswith("Name of Ship :"))
-        self.assertTrue(wb["PAGE 1"]["B7"].value.endswith("TEST VESSEL"))
-
-    def test_more_than_fourteen_people_clone_extra_sheets(self):
-        state = sample_state()
-        for i in range(2):
-            person = copy.deepcopy(state["crew"][0])
-            person.update(
-                sheet=f"EXTRA {i + 1}",
-                rank="AB",
-                name=f"EXTRA CREW {i + 1}",
-                remarks={},
-                marks=blank_marks(),
+    def test_single_unknown_crew_uses_master_layout_and_removes_unused_sheets(self):
+        state = make_state(
+            ship={"name": "SOLO SHIP", "imo": "7654321", "flag": "LIBERIA"},
+            crew=[make_person("DECK CREW", rank="AB", name="SOLO SAILOR")],
+        )
+        raw, package = build_package(state)
+        tpl = zipfile.ZipFile(TEMPLATE)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            self.assertEqual(wb.sheetnames, ["PAGE 1", "DECK CREW", "PAGE 3"])
+            assert_package_consistent(self, package)
+            self.assertTrue(set(package.namelist()) < set(tpl.namelist()))
+            self.assertEqual(len(package.namelist()), 18)
+            self.assertEqual(selection_info(package), (["1"], ["DECK CREW"]))
+            self.assertEqual(wb.active.title, "DECK CREW")
+            self.assertEqual(len(wb["PAGE 3"]._images), 1)
+            out_root = parse_xml(package, find_sheet(package, "DECK CREW")["part"])
+            tpl_root = parse_xml(tpl, "xl/worksheets/sheet2.xml")
+            self.assertEqual(
+                [(local(el.tag), canonical(el)) for el in out_root if local(el.tag) != "sheetData"],
+                [(local(el.tag), canonical(el)) for el in tpl_root if local(el.tag) != "sheetData"],
             )
-            person["marks"][0] = "V" * 16 + "0" * 32
-            state["crew"].append(person)
-        state["year"], state["month"] = 2026, 12
-        _, wb = build(state)
-        expected = ["PAGE 1"] + [c["sheet"] for c in state["crew"]] + ["PAGE 3"]
-        self.assertEqual(wb.sheetnames, expected)
-        self.assertEqual(len(wb.sheetnames), 18)
-        self.assertNotIn("MASTER ", wb.sheetnames)
-        self.assertFalse(any(name.startswith("__om35") for name in wb.sheetnames))
-        extra = wb["EXTRA 2"]
-        self.assertEqual(extra["AM5"].value, "EXTRA CREW 2")
-        self.assertEqual(extra["A8"].value, 1)
-        self.assertEqual(extra["A37"].value, 30)
-        self.assertEqual(len(extra.merged_cells.ranges), 65)
-        self.assertEqual(len(list(extra.conditional_formatting)), 3)
-        self.assertEqual(print_range(extra), "A1:BC53")
-        self.assertEqual(title_rows(extra), "1:28")
-        self.assertEqual(extra.page_setup.orientation, "landscape")
-        self.assertEqual(len(wb["PAGE 3"]._images), 1)
-        # Cloned sheet must carry the same V marks through its day-1 row.
-        roundtrip = "".join((extra.cell(8, 3 + i).value or "0") for i in range(48))
-        self.assertEqual(roundtrip, "V" * 16 + "0" * 32)
-        # The first original sheet is reused, not duplicated.
-        self.assertEqual(wb["MASTER"]["AM5"].value, "WANG XIQIN")
-        self.assertEqual(print_range(wb["MASTER"]), "A1:BC53")
-        self.assertEqual(len(list(wb["MASTER"].conditional_formatting)), 3)
+            self.assertEqual(len(out_root.findall(m("conditionalFormatting"))), CF_COUNTS["MASTER "])
+            rec = find_sheet(package, "DECK CREW")
+            root = parse_xml(package, rec["part"])
+            formulas = formula_cells(root)
+            self.assertEqual(len(formulas), 131)
+            self.assertTrue(all(cell.find(m("v")) is None for cell in formulas.values()))
+            self.assertEqual(wb["DECK CREW"]["A8"].value, 1)
+            self.assertEqual(wb["DECK CREW"]["A37"].value, 30)
+            self.assertEqual(wb["DECK CREW"]["AM5"].value, "SOLO SAILOR")
+            wb.close()
+        finally:
+            package.close()
+            tpl.close()
+
+    def test_case_insensitive_matching_reordering_and_active_tab(self):
+        sample = sample_state()
+        by_name = {person["sheet"]: person for person in sample["crew"]}
+        co = copy.deepcopy(by_name["CO"])
+        co["sheet"] = "CO"
+        master = copy.deepcopy(by_name["MASTER"])
+        master["sheet"] = " master "
+        xing = copy.deepcopy(by_name["AB XING"])
+        xing["sheet"] = " AB xing "
+        sample["crew"] = [co, master, xing]
+        raw, package = build_package(sample)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            expected = ["PAGE 1", "CO", "master", "AB xing", "PAGE 3"]
+            self.assertEqual(wb.sheetnames, expected)
+            assert_package_consistent(self, package)
+            parts = {record["name"]: record["part"] for record in workbook_sheets(package)}
+            self.assertEqual(parts["CO"], "xl/worksheets/sheet3.xml")
+            self.assertEqual(parts["master"], "xl/worksheets/sheet2.xml")
+            self.assertEqual(parts["AB xing"], "xl/worksheets/sheet9.xml")
+            self.assertEqual(
+                selection_info(package),
+                (["1"], ["CO"]),
+            )
+            self.assertEqual(wb.active.title, "CO")
+            self.assertEqual(print_range(wb["CO"]), PRINT_AREA)
+            self.assertEqual(title_rows(wb["CO"]), PRINT_TITLES)
+            self.assertEqual(print_range(wb["master"]), PRINT_AREA)
+            self.assertEqual(title_rows(wb["master"]), PRINT_TITLES)
+            self.assertEqual(wb["CO"]["AM5"].value, co["name"])
+            self.assertEqual(wb["master"]["AM5"].value, master["name"])
+            self.assertEqual(wb["AB xing"]["AM5"].value, xing["name"])
+            self.assertEqual(wb["master"]["AA5"].value, master["rank"])
+            self.assertEqual(wb["AB xing"]["BA5"].value, "30/11/2026")
+            self.assertEqual(len(package.namelist()), 24)
+            self.assertTrue(set(package.namelist()) < set(zipfile.ZipFile(TEMPLATE).namelist()))
+            wb.close()
+        finally:
+            package.close()
+
+    def test_13_crews_remove_only_unused_template_sheet_and_reindex_names(self):
+        sample = sample_state()
+        sample["crew"] = sample["crew"][:13]
+        raw, package = build_package(sample)
+        tpl = zipfile.ZipFile(TEMPLATE)
+        try:
+            expected = ["PAGE 1"] + [person["sheet"] for person in sample["crew"]] + ["PAGE 3"]
+            wb = load_workbook(io.BytesIO(raw))
+            self.assertEqual(wb.sheetnames, expected)
+            assert_package_consistent(self, package)
+            tpl_names = set(tpl.namelist())
+            out_names = set(package.namelist())
+            self.assertTrue(out_names < tpl_names)
+            self.assertEqual(len(out_names), 54)
+            self.assertEqual(tpl_names - out_names, related_parts(tpl, find_sheet(tpl, "COOK")))
+            self.assertEqual(len(defined_names(package)), 45)
+            self.assertEqual(selection_info(package), (["1"], ["MASTER"]))
+            self.assertEqual(wb.active.title, "MASTER")
+            self.assertEqual(print_range(wb["DC DUAN"]), PRINT_AREA)
+            self.assertEqual(title_rows(wb["DC DUAN"]), PRINT_TITLES)
+            self.assertEqual(len(defined_names(package)), 15 * 3)
+            wb.close()
+        finally:
+            package.close()
+            tpl.close()
+
+    def test_interleaved_extra_crews_are_cloned_and_named_sheets_keep_their_templates(self):
+        sample = sample_state()
+        marks1 = blank_marks()
+        marks1[0] = "V" * 16 + "0" * 32
+        marks2 = blank_marks()
+        marks2[29] = "X" * 48
+        extra1 = make_person("EXTRA ONE", rank="AB", name="EXTRA CREW 1", watchkeeper=True, marks=marks1, remarks={"1": "extra one note"})
+        extra2 = make_person("EXTRA TWO", rank="OS", name="EXTRA CREW 2", marks=marks2, remarks={"30": "last extra"})
+        sample["crew"] = sample["crew"][:7] + [extra1] + sample["crew"][7:] + [extra2]
+        raw, package = build_package(sample)
+        tpl = zipfile.ZipFile(TEMPLATE)
+        try:
+            wb = load_workbook(io.BytesIO(raw))
+            expected = ["PAGE 1"] + [person["sheet"] for person in sample["crew"]] + ["PAGE 3"]
+            self.assertEqual(expected, ["PAGE 1", "MASTER", "CO", "2O", "3O", "JO", "BSN", "AB HE", "EXTRA ONE", "AB XING", "AB DING", "AB QI", "OS ZHANG", "DC ZHANG", "DC DUAN", "COOK", "EXTRA TWO", "PAGE 3"])
+            self.assertEqual(wb.sheetnames, expected)
+            assert_package_consistent(self, package)
+            records = {record["name"]: record for record in workbook_sheets(package)}
+            # The interleaved arbitrary name must not steal AB HE's template.
+            self.assertEqual(records["AB HE"]["part"], "xl/worksheets/sheet8.xml")
+            self.assertEqual(records["AB XING"]["part"], "xl/worksheets/sheet9.xml")
+            self.assertEqual(records["COOK"]["part"], "xl/worksheets/sheet15.xml")
+            self.assertEqual(records["EXTRA ONE"]["sheetId"], "17")
+            self.assertEqual(records["EXTRA TWO"]["sheetId"], "18")
+            self.assertEqual([records[name]["rid"] for name in ("EXTRA ONE", "EXTRA TWO")], ["rId20", "rId21"])
+            self.assertEqual(len({record["sheetId"] for record in records.values()}), 18)
+            self.assertEqual(len({record["rid"] for record in records.values()}), 18)
+            self.assertEqual({record["name"] for record in records.values()}, set(expected))
+
+            tpl_names = set(tpl.namelist())
+            new_parts = set(package.namelist()) - tpl_names
+            self.assertEqual(
+                new_parts,
+                {
+                    "xl/worksheets/sheet17.xml",
+                    "xl/worksheets/sheet18.xml",
+                    "xl/worksheets/_rels/sheet17.xml.rels",
+                    "xl/worksheets/_rels/sheet18.xml.rels",
+                    "xl/drawings/drawing16.xml",
+                    "xl/drawings/drawing17.xml",
+                },
+            )
+            self.assertEqual(len(package.namelist()), 63)
+            self.assertTrue(tpl_names < set(package.namelist()))
+            self.assertEqual(len(defined_names(package)), 18 * 3)
+
+            active, selected = selection_info(package)
+            self.assertEqual(active, ["1"])
+            self.assertEqual(selected, ["MASTER"])
+            self.assertEqual(wb.active.title, "MASTER")
+
+            tpl_master = parse_xml(tpl, "xl/worksheets/sheet2.xml")
+            tpl_master_drawing = drawing_part_for_sheet(tpl, find_sheet(tpl, "MASTER "))
+            tpl_master_drawing_bytes = tpl.read(tpl_master_drawing)
+            for index, name in enumerate(("EXTRA ONE", "EXTRA TWO")):
+                rec = records[name]
+                root = parse_xml(package, rec["part"])
+                self.assertEqual(
+                    [(local(el.tag), canonical(el)) for el in root if local(el.tag) not in ("sheetData", "sheetViews")],
+                    [(local(el.tag), canonical(el)) for el in tpl_master if local(el.tag) not in ("sheetData", "sheetViews")],
+                )
+                for view in root.iter(m("sheetView")):
+                    self.assertEqual(view.get("tabSelected"), "false")
+                self.assertEqual(len(root.findall(m("conditionalFormatting"))), CF_COUNTS["MASTER "])
+                self.assertEqual(len(formula_cells(root)), 131)
+                self.assertEqual(formula_texts(root), formula_texts(tpl_master))
+                self.assertTrue(all(cell.find(m("v")) is None for cell in formula_cells(root).values()))
+                self.assertEqual(len(root.findall(m("mergeCells"))), 1)
+                self.assertEqual(root.find(m("sheetProtection")).get("sheet"), "true")
+                self.assertEqual(root.find(m("pageSetup")).get("orientation"), "landscape")
+                drawing_part = drawing_part_for_sheet(package, rec)
+                self.assertIsNotNone(drawing_part)
+                self.assertEqual(package.read(drawing_part), tpl_master_drawing_bytes)
+                rels_root = parse_xml(package, rels_path_for(rec["part"]))
+                targets = [rel.get("Target") for rel in rels_root]
+                self.assertEqual(targets, [f"../drawings/drawing{16 + index}.xml"])
+                ws = wb[name]
+                self.assertTrue(ws.protection.sheet)
+                self.assertEqual(len(ws.merged_cells.ranges), 65)
+                self.assertEqual(print_range(ws), PRINT_AREA)
+                self.assertEqual(title_rows(ws), PRINT_TITLES)
+
+            ws1 = wb["EXTRA ONE"]
+            ws2 = wb["EXTRA TWO"]
+            self.assertEqual(ws1["AM5"].value, "EXTRA CREW 1")
+            self.assertEqual(ws1["AA5"].value, "AB")
+            self.assertEqual(ws1["BC5"].value, "WatchKeeper       Y")
+            self.assertEqual(ws2["AM5"].value, "EXTRA CREW 2")
+            self.assertEqual(ws2["BC5"].value, "WatchKeeper       N")
+            self.assertEqual(ws1["A8"].value, 1)
+            self.assertEqual(ws1["A37"].value, 30)
+            self.assertIsNone(ws1["A38"].value)
+            self.assertEqual("".join((ws1.cell(8, 3 + i).value or "0") for i in range(48)), "V" * 16 + "0" * 32)
+            self.assertEqual("".join((ws2.cell(37, 3 + i).value or "0") for i in range(48)), "X" * 48)
+            self.assertEqual(ws1["BC8"].value, "extra one note")
+            self.assertEqual(ws2["BC37"].value, "last extra")
+            self.assertIsNone(ws1["BC9"].value)
+            # Reused named sheets still carry their own person's data after the
+            # interleaved clone was inserted.
+            self.assertEqual(wb["AB HE"]["AM5"].value, next(p["name"] for p in sample["crew"] if p["sheet"] == "AB HE"))
+            self.assertEqual(wb["COOK"]["AM5"].value, next(p["name"] for p in sample["crew"] if p["sheet"] == "COOK"))
+            wb.close()
+        finally:
+            package.close()
+            tpl.close()
+
+    def test_eighty_crews_at_supported_limit(self):
+        sample = sample_state()
+        for number in range(1, 67):
+            sample["crew"].append(make_person(f"EXTRA {number:02d}", rank="AB", name=f"CREW {number:02d}"))
+        self.assertEqual(len(sample["crew"]), 80)
+        raw, package = build_package(sample)
+        tpl = zipfile.ZipFile(TEMPLATE)
+        try:
+            expected = ["PAGE 1"] + [person["sheet"] for person in sample["crew"]] + ["PAGE 3"]
+            records = workbook_sheets(package)
+            self.assertEqual([record["name"] for record in records], expected)
+            self.assertEqual(len(records), 82)
+            self.assertEqual(len(package.namelist()), 255)
+            assert_package_consistent(self, package)
+            new_parts = set(package.namelist()) - set(tpl.namelist())
+            expected_new = (
+                {f"xl/worksheets/sheet{number}.xml" for number in range(17, 83)}
+                | {f"xl/worksheets/_rels/sheet{number}.xml.rels" for number in range(17, 83)}
+                | {f"xl/drawings/drawing{number}.xml" for number in range(16, 82)}
+            )
+            self.assertEqual(new_parts, expected_new)
+            self.assertEqual({int(record["sheetId"]) for record in records}, set(range(1, 83)))
+            self.assertEqual(len({record["rid"] for record in records}), 82)
+            self.assertEqual(len(defined_names(package)), 246)
+            self.assertEqual(selection_info(package), (["1"], ["MASTER"]))
+            for record in records[1:-1]:
+                root = parse_xml(package, record["part"])
+                formulas = formula_cells(root)
+                self.assertEqual(len(formulas), 131, record["name"])
+                self.assertTrue(all(cell.find(m("v")) is None for cell in formulas.values()), record["name"])
+            package.close()
+        finally:
+            tpl.close()
 
 
-class EdgeCaseExportTests(unittest.TestCase):
-    def test_december_31_day_month_has_day_31_row(self):
-        state = {
-            "ship": {"name": "DEC SHIP", "imo": "", "flag": ""},
-            "year": 2026,
-            "month": 12,
-            "crew": [{
-                "sheet": "DEC CREW",
-                "rank": "AB",
-                "name": "DEC SAILOR",
-                "watchkeeper": False,
-                "marks": ["0" * 48] * 30 + ["V" * 30 + "0" * 18],
-                "remarks": {"31": "new year eve"},
-            }],
+class Page1ExportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.state = sample_state()
+        cls.state["page1"] = default_page1()
+        page1 = cls.state["page1"]
+        # non-watchkeeping MASTER (row 21): blank sea schedule + custom port
+        page1[0].update(sea="", port="0600-1400")
+        # watchkeeping C/O (row 22): shortened sea schedule, 5h/19h total
+        page1[1].update(sea="0800-1300")
+        # non-watchkeeping 2/E (row 26): blank sea + split port schedule
+        page1[5].update(sea="", port="0830-1230 1400-1700")
+        # watchkeeping AB1 (row 33): midnight-wrapping sea schedule, totals stay 8h/16h
+        page1[12].update(sea="2330-0230, 0900-1400")
+        # non-watchkeeping C/COOK (row 40): revised sea schedule, 7h/17h total
+        page1[19].update(sea="0700-0900 1100-1300 1500-1800")
+        cls.raw, cls.zip = build_package(cls.state)
+        cls.template_zip = zipfile.ZipFile(io.BytesIO(TEMPLATE.read_bytes()))
+        cls.wb = load_workbook(io.BytesIO(cls.raw))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.zip.close()
+        cls.template_zip.close()
+        cls.wb.close()
+
+    def test_edited_page1_rewrites_only_changed_cells(self):
+        tpl_p1 = parse_xml(self.template_zip, "xl/worksheets/sheet1.xml")
+        out_p1 = parse_xml(self.zip, "xl/worksheets/sheet1.xml")
+        tpl_top = [(local(el.tag), canonical(el)) for el in tpl_p1 if local(el.tag) != "sheetData"]
+        out_top = [(local(el.tag), canonical(el)) for el in out_p1 if local(el.tag) != "sheetData"]
+        self.assertEqual(out_top, tpl_top)
+        tpl_cells = cell_map(tpl_p1)
+        out_cells = cell_map(out_p1)
+        self.assertEqual(set(tpl_cells), set(out_cells))
+        changed = {
+            ref for ref, tpl_cell in tpl_cells.items()
+            if canonical(tpl_cell) != canonical(out_cells[ref])
         }
-        _, wb = build(state)
-        ws = wb["DEC CREW"]
-        self.assertEqual(ws["A8"].value, 1)
-        self.assertEqual(ws["A38"].value, 31)
-        self.assertEqual(ws["A39"].value, None)
-        self.assertEqual(ws["BA5"].value, "31/12/2026")
-        self.assertEqual(ws["BC38"].value, "new year eve")
-        self.assertEqual(
-            ws["BB37"].value, '=COUNTBLANK(C32:AX38)/2'
-        )
-        self.assertEqual(
-            ws["BB38"].value, '=COUNTBLANK(C32:AX38)/2'
-        )
-        self.assertEqual(ws["C38"].value, "V")
-        self.assertEqual(ws["AF38"].value, "V")  # 30 V slots: C..AF
-        self.assertIsNone(ws["AG38"].value)
-
-    def test_february_28_day_month_has_no_day_29_to_31(self):
-        state = {
-            "ship": {"name": "FEB SHIP", "imo": "0012345", "flag": "CHINA"},
-            "year": 2026,
-            "month": 2,
-            "crew": [{
-                "sheet": "FEB CREW",
-                "rank": "OS",
-                "name": "FEB SAILOR",
-                "marks": ["V" * 16 + "0" * 32] * 28,
-                "remarks": {},
-            }],
+        expected_changed = SHIP_TARGETS | {
+            "K21", "W21", "AY21",
+            "E22", "AY22",
+            "K26", "W26", "AY26", "AZ26",
+            "E33",
+            "K40", "AY40",
         }
-        state["crew"][0]["marks"] = ["V" * 16 + "0" * 32] * 28
-        _, wb = build(state)
-        ws = wb["FEB CREW"]
-        self.assertEqual(ws["A35"].value, 28)
-        self.assertIsNone(ws["A36"].value)
-        self.assertIsNone(ws["A37"].value)
-        self.assertEqual(ws["BA5"].value, "28/02/2026")
-        # Non-numeric/leading-zero IMO must survive as text, not become 12345.
-        self.assertEqual(ws["Q5"].value, "0012345")
-        self.assertIn("0012345", wb["PAGE 1"]["X7"].value)
-        self.assertIn("CHINA", wb["PAGE 1"]["AT7"].value)
+        self.assertEqual(changed, expected_changed)
+        # Styles stay attached to every rewritten cell.
+        for ref in expected_changed:
+            self.assertEqual(out_cells[ref].get("s"), tpl_cells[ref].get("s"), ref)
+        # Unchanged PAGE 1 schedule cells keep their original template markup.
+        for ref in ("K25", "W25", "Q22", "Q33", "AY33", "W40", "AZ40", "K29", "W29", "AY29", "AZ29"):
+            self.assertEqual(canonical(out_cells[ref]), canonical(tpl_cells[ref]), ref)
 
-    def test_day1_marks_and_remarks_are_exported_for_a_full_month(self):
-        state = {
-            "ship": {"name": "FULL MONTH", "imo": "9999999", "flag": "PANAMA"},
-            "year": 2026,
-            "month": 11,
-            "crew": [{
-                "sheet": "FULL MONTH",
-                "rank": "AB",
-                "name": "DAY ONE SAILOR",
-                "marks": ["V" * 30 + "0" * 18] + ["0" * 48] * 29,
-                "remarks": {"1": "day one note", "30": "last day"},
-            }],
+    def test_edited_page1_values_and_unchanged_counterparts(self):
+        ws = self.wb["PAGE 1"]
+        tpl_ws = load_workbook(io.BytesIO(TEMPLATE.read_bytes()))["PAGE 1"]
+        expected = {
+            "K21": None, "W21": "0600-1400", "AY21": "0h/24h", "AZ21": "8h/16h",
+            "E22": "0800-1300", "Q22": tpl_ws["Q22"].value, "AY22": "5h/19h", "AZ22": "8h/16h",
+            "K26": None, "W26": "0830-1230 1400-1700", "AY26": "0h/24h", "AZ26": "7h/17h",
+            "E33": "2330-0230 0900-1400", "AY33": "8h/16h", "Q33": tpl_ws["Q33"].value,
+            "K40": "0700-0900 1100-1300 1500-1800", "AY40": "7h/17h", "W40": tpl_ws["W40"].value,
         }
-        _, wb = build(state)
-        ws = wb["FULL MONTH"]
-        self.assertEqual(ws["A8"].value, 1)
-        self.assertEqual(ws["A37"].value, 30)
-        self.assertEqual(ws["C8"].value, "V")
-        self.assertEqual(ws["BC8"].value, "day one note")
-        self.assertEqual(ws["BC37"].value, "last day")
-        for row in (9, 24, 30, 37):
-            self.assertTrue(all(ws.cell(row, c).value is None for c in range(3, 51)))
+        for ref, want in expected.items():
+            got = ws[ref].value
+            if isinstance(got, str):
+                got = got.strip()
+            self.assertEqual(got, want, ref)
 
-    def test_empty_ship_labels_stay_intact(self):
-        state = {
-            "ship": {"name": "", "imo": "", "flag": ""},
-            "year": 2026,
-            "month": 11,
-            "crew": [{
-                "sheet": "ONE", "rank": "AB", "name": "ONE SAILOR",
-                "marks": blank_marks(), "remarks": {},
-            }],
-        }
-        _, wb = build(state)
-        p1 = wb["PAGE 1"]
-        self.assertTrue(p1["B7"].value.startswith("Name of Ship :"))
-        self.assertTrue(p1["X7"].value.startswith("IMO Number:"))
-        self.assertTrue(p1["AT7"].value.startswith("Flag of Ship:"))
-        self.assertTrue(p1["B7"].value.endswith(" "))
-        ws = wb["ONE"]
-        self.assertEqual(ws["B5"].value, " ")
-        self.assertIn(ws["Q5"].value, (None, ""))
+    def test_unrelated_sheets_still_export_normally(self):
+        self.assertEqual(self.wb.sheetnames, ["PAGE 1"] + [p["sheet"] for p in self.state["crew"]] + ["PAGE 3"])
+        self.assertEqual(self.wb["MASTER"]["AM5"].value, self.state["crew"][0]["name"])
+        self.assertTrue(self.raw.startswith(b"PK"))
+        self.assertIsNone(self.zip.testzip())
 
-    def test_export_filename(self):
+
+class ApiAndFilenameTests(unittest.TestCase):
+    def test_export_filename_contract(self):
         state = sample_state()
-        self.assertEqual(
-            workbook.export_filename(state),
-            "OM35_工时检查_2026-11_ASL_HAIPHONG.xlsx",
-        )
+        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_ASL_HAIPHONG.xlsx")
         state["ship"]["name"] = "M/V ASL / HAIPHONG (2026)"
-        self.assertEqual(
-            workbook.export_filename(state),
-            "OM35_工时检查_2026-11_M_V_ASL_HAIPHONG_2026.xlsx",
-        )
+        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_M_V_ASL_HAIPHONG_2026.xlsx")
         state["ship"]["name"] = ""
         self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11.xlsx")
 
@@ -444,15 +1180,33 @@ class EdgeCaseExportTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             workbook.build_workbook(state)
 
+    def test_invalid_page1_raises_validation_error(self):
+        state = sample_state()
+        state["page1"] = default_page1()
+        state["page1"][1]["sea"] = "0815-1200"
+        with self.assertRaises(ValidationError) as ctx:
+            workbook.build_workbook(state)
+        self.assertIn("PAGE 1 第 2 行（C/O）", str(ctx.exception))
+        state["page1"] = [{"rank": "MASTER", "sea": "", "port": ""}]
+        with self.assertRaises(ValidationError):
+            workbook.build_workbook(state)
+        state["page1"] = "not-a-list"
+        with self.assertRaises(ValidationError):
+            workbook.build_workbook(state)
+
     def test_missing_template_raises_workbook_error(self):
         state = sample_state()
         original = workbook.TEMPLATE_PATH
-        try:
-            workbook.TEMPLATE_PATH = original.with_name("no-such-template.xlsx")
+        with mock.patch.object(workbook, "TEMPLATE_PATH", original.with_name("no-such-template.xlsx")):
             with self.assertRaises(workbook.WorkbookError):
                 workbook.build_workbook(state)
-        finally:
-            workbook.TEMPLATE_PATH = original
+
+    def test_build_is_deterministic(self):
+        state = make_state(crew=[make_person("SOLO", marks=[("V" * 12 + "0" * 36)] + ["0" * 48] * 30, remarks={"1": "note"})])
+        first = workbook.build_workbook(copy.deepcopy(state))
+        second = workbook.build_workbook(copy.deepcopy(state))
+        self.assertEqual(first, second)
+        self.assertGreater(len(first), 100_000)
 
 
 if __name__ == "__main__":

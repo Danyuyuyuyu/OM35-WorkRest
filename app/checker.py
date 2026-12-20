@@ -1,23 +1,35 @@
-"""Work/rest validation rules A-E for the OM35 checker.
+"""Work/rest validation rules R1/R2/R4/R5 for the OM35 checker (v2.1).
 
-All rules use half-hour slots (48 per day), derived only from the V/X marks:
-    V = normal work, X = overtime work, blank = rest.
+All rules use integer half-hour slots (48 per day), derived only from the
+V/X marks: V = normal work, X = overtime work, 0 or blank = rest.  Every
+rolling window is fully inside the entered month; window start t is a
+half-hour offset from local month-start midnight.  One violation is kept
+per rule per anchor day (the day of window start, except R5 whose anchor
+is the gap start day).  R4 compares the longest complete rest span that
+intersects a 24 h window (never a fragment clipped at a window edge).
+R3 (at most two rest periods per 24 h) was removed in v2.1.  The PAGE 1
+template is validated and carried in the state for export/prefill only; it
+never feeds the compliance checks, which use the final V/X marks.
 """
 from __future__ import annotations
 
 import calendar
 import json
+import math
 import re
-from datetime import date, datetime, timedelta
+from bisect import bisect_left, bisect_right
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from app.constants import LIMITS, RULES
+from app.page1 import Page1Error, normalize_page1
 
 SLOTS_PER_DAY = 48
 HOURS_PER_DAY = 24
 WEEK_DAYS = 7
 WEEK_SLOTS = SLOTS_PER_DAY * WEEK_DAYS
+RULE_ORDER = {"R1": 0, "R2": 1, "R4": 2, "R5": 3}
 
 SHEET_INVALID = re.compile(r"[\[\]:*?/\\]")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -36,10 +48,19 @@ def days_in_month(year: int, month: int) -> int:
 def _as_int(value: Any, field: str, low: int, high: int) -> int:
     if isinstance(value, bool):
         raise ValidationError(f"{field} 必须是整数")
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise ValidationError(f"{field} 必须是整数") from None
+    number: int | None = None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            number = int(value)
+    elif isinstance(value, str):
+        try:
+            number = int(value.strip())
+        except ValueError:
+            number = None
+    if number is None:
+        raise ValidationError(f"{field} 必须是整数")
     if number < low or number > high:
         raise ValidationError(f"{field} 必须在 {low}–{high} 之间")
     return number
@@ -58,6 +79,26 @@ def _clean_text(value: Any, field: str, max_len: int, allow_empty: bool = False)
     if not allow_empty and not value:
         raise ValidationError(f"{field} 不能为空")
     return value
+
+
+def _normalise_watchkeeper(value: Any, field: str) -> bool:
+    """Coerce only unambiguous booleans (never bool("false") == True)."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value == 0:
+            return False
+        if value == 1:
+            return True
+    if isinstance(value, str):
+        token = value.strip().casefold()
+        if token in {"true", "1", "yes", "y", "on"}:
+            return True
+        if token in {"false", "0", "no", "n", "off", ""}:
+            return False
+    raise ValidationError(f"{field}必须为 true 或 false")
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +131,12 @@ def _normalise_sheet(raw: Any, label: str) -> str:
 
 
 def _normalise_marks(raw: Any, label: str, dim: int) -> list[str]:
+    """Canonicalise marks to 31 rows of 48 slots.
+
+    Only trailing whitespace is tolerated: leading whitespace must not shift
+    V/X slots (it remains and is rejected as an illegal mark).  Rows shorter
+    than 48 slots are right-padded with 0 (rest).
+    """
     if raw is None:
         raw = []
     if not isinstance(raw, list):
@@ -105,7 +152,7 @@ def _normalise_marks(raw: Any, label: str, dim: int) -> list[str]:
             row = "".join(str(ch) for ch in row)
         if not isinstance(row, str):
             raise ValidationError(f"{label} 第 {day} 日的 V/X 数据格式不正确")
-        row = row.strip().upper()
+        row = row.rstrip().upper()
         if len(row) < SLOTS_PER_DAY:
             row = row.ljust(SLOTS_PER_DAY, "0")
         elif len(row) > SLOTS_PER_DAY:
@@ -113,7 +160,7 @@ def _normalise_marks(raw: Any, label: str, dim: int) -> list[str]:
         bad = sorted(set(row) - {"0", "V", "X"})
         if bad:
             raise ValidationError(
-                f"{label} 第 {day} 日含有非法标记 {''.join(bad)!r}，只允许 V、X 或空白"
+                f"{label} 第 {day} 日含有非法标记 {''.join(bad)!r}，只允许 V、X 或 0（休息）"
             )
         rows[day - 1] = row
     return rows
@@ -126,9 +173,13 @@ def _normalise_remarks(raw: Any, label: str, dim: int) -> dict[str, str]:
         raise ValidationError(f"{label}的备注数据格式不正确")
     result: dict[str, str] = {}
     for key, value in raw.items():
+        if isinstance(key, bool):
+            raise ValidationError(f"{label}的备注日期不正确")
+        if isinstance(key, float) and (not math.isfinite(key) or not key.is_integer()):
+            raise ValidationError(f"{label}的备注日期不正确")
         try:
             day = int(key)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValidationError(f"{label}的备注日期不正确") from None
         if day < 1 or day > dim:
             continue
@@ -148,7 +199,9 @@ def normalize_crew(raw: Any, index: int, dim: int) -> dict[str, Any]:
     label = f"第 {index + 1} 位人员（{sheet}）"
     rank = _clean_text(raw.get("rank", ""), f"{label}的职位", 24)
     name = _clean_text(raw.get("name", ""), f"{label}的姓名", 40)
-    watchkeeper = bool(raw.get("watchkeeper", False))
+    watchkeeper = _normalise_watchkeeper(
+        raw.get("watchkeeper", False), f"{label}的 WatchKeeper 标记"
+    )
     marks = _normalise_marks(raw.get("marks"), label, dim)
     remarks = _normalise_remarks(raw.get("remarks"), label, dim)
     return {
@@ -172,6 +225,10 @@ def normalize_state(raw: Any) -> dict[str, Any]:
     month = _as_int(raw.get("month", 0), "月份", 1, 12)
     dim = days_in_month(year, month)
     ship = normalize_ship(raw.get("ship"))
+    try:
+        page1 = normalize_page1(raw.get("page1"))
+    except Page1Error as exc:
+        raise ValidationError(str(exc)) from None
     crew_raw = raw.get("crew")
     if not isinstance(crew_raw, list):
         raise ValidationError("人员列表格式不正确")
@@ -183,8 +240,8 @@ def normalize_state(raw: Any) -> dict[str, Any]:
     seen: dict[str, str] = {}
     for i, item in enumerate(crew_raw):
         person = normalize_crew(item, i, dim)
-        # openpyxl/Excel strip surrounding spaces from sheet titles; use the
-        # stripped, case-folded name for uniqueness so "AB " and "AB" collide.
+        # Excel strips surrounding spaces from sheet titles; compare on the
+        # stripped, case-folded name so "AB " and "AB" collide.
         key = person["sheet"].strip().casefold()
         if key in seen:
             raise ValidationError(
@@ -193,7 +250,13 @@ def normalize_state(raw: Any) -> dict[str, Any]:
             )
         seen[key] = str(i + 1)
         crew.append(person)
-    return {"ship": ship, "year": year, "month": month, "crew": crew}
+    return {
+        "ship": ship,
+        "year": year,
+        "month": month,
+        "page1": page1,
+        "crew": crew,
+    }
 
 
 def load_sample(path: str | Path | None = None) -> dict[str, Any]:
@@ -205,7 +268,7 @@ def load_sample(path: str | Path | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Span helpers
+# Span / window helpers
 # ---------------------------------------------------------------------------
 
 def halfhour_label(offset: int) -> str:
@@ -254,261 +317,232 @@ def _window_dict(start: datetime, end: datetime) -> dict[str, str]:
     }
 
 
+def _hours(slots: int) -> float:
+    return round(slots / 2.0, 1)
+
+
+def _period_payloads(
+    periods: list[tuple[int, int]], base: datetime
+) -> list[dict[str, Any]]:
+    """Describe complete half-open rest spans with full clock labels."""
+    payload: list[dict[str, Any]] = []
+    for a, b in periods:
+        start = base + timedelta(minutes=30 * a)
+        end = base + timedelta(minutes=30 * b)
+        payload.append({
+            "start": _iso(start),
+            "end": _iso(end),
+            "hours": _hours(b - a),
+            "label": f"{start:%m-%d %H:%M}–{end:%m-%d %H:%M}",
+        })
+    return payload
+
+
+def _periods_text(payload: list[dict[str, Any]]) -> str:
+    if not payload:
+        return "无休息段"
+    return "、".join(
+        f"{item['label']}（{item['hours']:.1f}h）" for item in payload
+    )
+
+
+def _overlapping_rest_spans(
+    rest_starts: list[int], rest_ends: list[int], start: int, end: int
+) -> list[tuple[int, int]]:
+    """Return complete month rest spans that intersect the half-open window.
+
+    Unlike the old clipped-window helper, both endpoints always remain the
+    full month span endpoints, even when a span extends past the window.
+    """
+    lo = bisect_right(rest_ends, start)  # first span with end > start
+    hi = bisect_left(rest_starts, end)   # spans with start < end
+    return [(rest_starts[i], rest_ends[i]) for i in range(lo, hi)]
+
+
 # ---------------------------------------------------------------------------
 # Analysis for one crew member
 # ---------------------------------------------------------------------------
 
 def analyze_crew(crew: dict[str, Any], year: int, month: int) -> dict[str, Any]:
-    """Run rules A-E for one person and return canonical violation details."""
+    """Run R1/R2/R4/R5 for one person and return canonical violation details."""
     dim = days_in_month(year, month)
     base = datetime(year, month, 1, 0, 0)
 
     def moment(offset: int) -> datetime:
         return base + timedelta(minutes=30 * offset)
 
-    seq = _work_sequence(crew, dim)
-    total_slots = len(seq)
+    def anchor_date(day: int) -> str:
+        return (base + timedelta(days=day - 1)).date().isoformat()
+
+    work_seq = _work_sequence(crew, dim)
+    total_slots = dim * SLOTS_PER_DAY
+    work_slots = sum(work_seq)
     ot_slots = sum(
-        1
-        for day in range(1, dim + 1)
-        for ch in crew["marks"][day - 1]
-        if ch == "X"
+        1 for day in range(dim) for ch in crew["marks"][day] if ch == "X"
     )
-    work_slots = sum(seq)
     rest_slots = total_slots - work_slots
 
+    rest_flags = [1 - value for value in work_seq]
+    rest_spans = _spans(rest_flags, 1)
+    rest_starts = [a for a, _b in rest_spans]
+    rest_ends = [b for _a, b in rest_spans]
+    rest_prefix = [0] * (total_slots + 1)
+    for i, flag in enumerate(rest_flags):
+        rest_prefix[i + 1] = rest_prefix[i] + flag
+
+    rest24_limit = int(round(float(LIMITS["rest24"]) * 2))
+    rest7d_limit = int(round(float(LIMITS["rest7d"]) * 2))
+    long_rest_limit = int(round(float(LIMITS["longRest"]) * 2))
+    gap_limit = int(round(float(LIMITS["gapRest"]) * 2))
+
+    # Per-anchor-day best values.  t is visited in ascending order, and only
+    # a strictly better value replaces the incumbent, so ties keep earliest t.
+    best_rest24: dict[int, tuple[int, int]] = {}
+    best_longest24: dict[int, tuple[int, int]] = {}
+    for t in range(0, total_slots - SLOTS_PER_DAY + 1):
+        day = t // SLOTS_PER_DAY + 1
+        rest = rest_prefix[t + SLOTS_PER_DAY] - rest_prefix[t]
+        current = best_rest24.get(day)
+        if current is None or rest < current[0]:
+            best_rest24[day] = (rest, t)
+        overlapping = _overlapping_rest_spans(
+            rest_starts, rest_ends, t, t + SLOTS_PER_DAY
+        )
+        longest = max((b - a for a, b in overlapping), default=0)
+        current = best_longest24.get(day)
+        if current is None or longest < current[0]:
+            best_longest24[day] = (longest, t)
+
+    best_rest7d: dict[int, tuple[int, int]] = {}
+    for t in range(0, total_slots - WEEK_SLOTS + 1):
+        day = t // SLOTS_PER_DAY + 1
+        rest = rest_prefix[t + WEEK_SLOTS] - rest_prefix[t]
+        current = best_rest7d.get(day)
+        if current is None or rest < current[0]:
+            best_rest7d[day] = (rest, t)
+
     violations: list[dict[str, Any]] = []
-    row_rules: dict[str, set[str]] = {}
 
-    def remember(rule: str, day: date) -> None:
-        row_rules.setdefault(str(day.day), set()).add(rule)
-
-    # ---- A (rest >= 10h / 24h) and C (work <= 14h / 24h) -----------------
-    # The two are complements on the same windows; we keep the worst window
-    # per anchor date (maximum work = minimum rest).
-    worst24: dict[date, tuple[int, int]] = {}
-    if total_slots >= SLOTS_PER_DAY:
-        for t in range(0, total_slots - SLOTS_PER_DAY + 1):
-            work = sum(seq[t : t + SLOTS_PER_DAY])
-            anchor = moment(t).date()
-            previous = worst24.get(anchor)
-            if previous is None or work > previous[0]:
-                worst24[anchor] = (work, t)
-    max_work24 = 0
-    min_rest24 = 24.0
-    for anchor in sorted(worst24):
-        work, t = worst24[anchor]
-        rest = SLOTS_PER_DAY - work
-        max_work24 = max(max_work24, work)
-        min_rest24 = min(min_rest24, rest / 2)
+    # R1: minimum rest in a rolling 24 h window, one per anchor day.
+    for day in sorted(best_rest24):
+        rest, t = best_rest24[day]
+        if rest >= rest24_limit:
+            continue
+        actual = _hours(rest)
+        limit = LIMITS["rest24"]
         window = _window_dict(moment(t), moment(t + SLOTS_PER_DAY))
-        if rest < int(LIMITS["rest24"] * 2):
-            remember("A", anchor)
-            violations.append(
-                {
-                    "rule": "A",
-                    "kind": "rest24",
-                    "day": anchor.day,
-                    "date": anchor.isoformat(),
-                    "title": RULES["A"]["title"],
-                    "actual": rest / 2,
-                    "limit": LIMITS["rest24"],
-                    "window": window,
-                    "text": (
-                        f"24小时窗口 {window['label']} 内休息 {rest / 2:.1f}h，"
-                        f"低于 {LIMITS['rest24']:.0f}h 下限"
-                    ),
-                }
-            )
-        if work > int(LIMITS["work24"] * 2):
-            remember("C", anchor)
-            violations.append(
-                {
-                    "rule": "C",
-                    "kind": "work24",
-                    "day": anchor.day,
-                    "date": anchor.isoformat(),
-                    "title": RULES["C"]["title"],
-                    "actual": work / 2,
-                    "limit": LIMITS["work24"],
-                    "window": window,
-                    "text": (
-                        f"24小时窗口 {window['label']} 内工作 {work / 2:.1f}h，"
-                        f"超过 {LIMITS['work24']:.0f}h 上限"
-                    ),
-                }
-            )
+        violations.append({
+            "rule": "R1",
+            "kind": "rest24",
+            "day": day,
+            "date": anchor_date(day),
+            "title": RULES["R1"]["title"],
+            "actual": actual,
+            "limit": limit,
+            "window": window,
+            "text": (
+                f"24小时窗口 {window['label']} 内休息 {actual:.1f}h，"
+                f"低于 {limit:.1f}h 下限。"
+            ),
+        })
 
-    # ---- B (rest >= 77h / 7d) and D (work <= 72h / 7d) ------------------
-    worst7: dict[date, tuple[int, int]] = {}
-    if total_slots >= WEEK_SLOTS:
-        for t in range(0, total_slots - WEEK_SLOTS + 1):
-            work = sum(seq[t : t + WEEK_SLOTS])
-            anchor = moment(t).date()
-            previous = worst7.get(anchor)
-            if previous is None or work > previous[0]:
-                worst7[anchor] = (work, t)
-    max_work7d: float | None = None
-    min_rest7d: float | None = None
-    for anchor in sorted(worst7):
-        work, t = worst7[anchor]
-        rest = WEEK_SLOTS - work
-        if max_work7d is None or work / 2 > max_work7d:
-            max_work7d = work / 2
-        if min_rest7d is None or rest / 2 < min_rest7d:
-            min_rest7d = rest / 2
+    # R2: minimum rest in a rolling 168 h window, one per anchor day.
+    for day in sorted(best_rest7d):
+        rest, t = best_rest7d[day]
+        if rest >= rest7d_limit:
+            continue
+        actual = _hours(rest)
+        limit = LIMITS["rest7d"]
         window = _window_dict(moment(t), moment(t + WEEK_SLOTS))
-        if rest < int(LIMITS["rest7d"] * 2):
-            remember("B", anchor)
-            violations.append(
-                {
-                    "rule": "B",
-                    "kind": "rest7d",
-                    "day": anchor.day,
-                    "date": anchor.isoformat(),
-                    "title": RULES["B"]["title"],
-                    "actual": rest / 2,
-                    "limit": LIMITS["rest7d"],
-                    "window": window,
-                    "text": (
-                        f"7天窗口 {window['label']} 内休息 {rest / 2:.1f}h，"
-                        f"低于 {LIMITS['rest7d']:.0f}h 下限"
-                    ),
-                }
-            )
-        if work > int(LIMITS["work7d"] * 2):
-            remember("D", anchor)
-            violations.append(
-                {
-                    "rule": "D",
-                    "kind": "work7d",
-                    "day": anchor.day,
-                    "date": anchor.isoformat(),
-                    "title": RULES["D"]["title"],
-                    "actual": work / 2,
-                    "limit": LIMITS["work7d"],
-                    "window": window,
-                    "text": (
-                        f"7天窗口 {window['label']} 内工作 {work / 2:.1f}h，"
-                        f"超过 {LIMITS['work7d']:.0f}h 上限"
-                    ),
-                }
-            )
-        if max_work7d is None:
-            max_work7d = work / 2
+        violations.append({
+            "rule": "R2",
+            "kind": "rest7d",
+            "day": day,
+            "date": anchor_date(day),
+            "title": RULES["R2"]["title"],
+            "actual": actual,
+            "limit": limit,
+            "window": window,
+            "text": (
+                f"7天窗口 {window['label']} 内休息 {actual:.1f}h，"
+                f"低于 {limit:.1f}h 下限。"
+            ),
+        })
 
-    # ---- E: continuous work stretch <= 14h (gap between rest periods) ----
-    work_spans = _spans(seq, 1)
-    rest_spans = _spans(seq, 0)
-    max_work_stretch = 0.0
-    worst_stretch: dict[date, tuple[int, int]] = {}
-    for a, b in work_spans:
-        length = b - a
-        max_work_stretch = max(max_work_stretch, length / 2)
-        if length > int(LIMITS["workStretch"] * 2):
-            anchor = moment(a).date()
-            previous = worst_stretch.get(anchor)
-            if previous is None or length > previous[0]:
-                worst_stretch[anchor] = (length, a)
-    for anchor in sorted(worst_stretch):
-        length, a = worst_stretch[anchor]
-        window = _window_dict(moment(a), moment(a + length))
-        remember("E", anchor)
-        violations.append(
-            {
-                "rule": "E",
-                "kind": "stretch",
-                "day": anchor.day,
-                "date": anchor.isoformat(),
-                "title": "E 连续工作超时",
-                "actual": length / 2,
-                "limit": LIMITS["workStretch"],
-                "window": window,
-                "text": (
-                    f"连续工作 {length / 2:.1f}h（要求 ≤{LIMITS['workStretch']:.0f}h），"
-                    f"时段 {window['label']}"
-                ),
-            }
+    # R4: smallest longest complete rest span intersecting a 24 h window, one
+    # per anchor day.  A span extending outside the window keeps its full
+    # month endpoints, so normal overnight rest is never split at a window edge.
+    for day in sorted(best_longest24):
+        longest, t = best_longest24[day]
+        if longest >= long_rest_limit:
+            continue
+        overlapping = _overlapping_rest_spans(
+            rest_starts, rest_ends, t, t + SLOTS_PER_DAY
         )
-
-    # ---- E: at least 10h rest, split into no more than two main periods ----
-    # For every rolling 24h window, consider every continuous rest period that
-    # overlaps the window, using its full length.  The two longest must add up
-    # to >= 10h and the longest must be >= 6h.  This treats the regulation's
-    # "hours of rest may be divided into no more than two periods" as a rule
-    # about the two main rest periods; shorter extra breaks do not invalidate
-    # an otherwise compliant window.
-    worst_split: dict[date, dict[str, Any]] = {}
-    if rest_spans:
-        for t in range(0, total_slots - SLOTS_PER_DAY + 1):
-            lengths = sorted(
-                (b - a for a, b in rest_spans if a < t + SLOTS_PER_DAY and b > t),
-                reverse=True,
-            )
-            top1 = lengths[0] if lengths else 0
-            top2 = lengths[1] if len(lengths) > 1 else 0
-            if top1 < int(LIMITS["longRest"] * 2) or (top1 + top2) < int(
-                LIMITS["mainRestTotal"] * 2
-            ):
-                anchor = moment(t).date()
-                score = (top1 + top2, top1)
-                current = worst_split.get(anchor)
-                if (
-                    current is None
-                    or score < current["score"]
-                    or (score == current["score"] and t < current["t"])
-                ):
-                    worst_split[anchor] = {
-                        "score": score,
-                        "t": t,
-                        "top1": top1,
-                        "top2": top2,
-                    }
-    for anchor in sorted(worst_split):
-        info = worst_split[anchor]
-        t = info["t"]
-        top1 = info["top1"] / 2
-        top2 = info["top2"] / 2
-        total = top1 + top2
+        payload = _period_payloads(overlapping, base)
+        actual = _hours(longest)
+        limit = LIMITS["longRest"]
         window = _window_dict(moment(t), moment(t + SLOTS_PER_DAY))
-        remember("E", anchor)
-        if info["top1"] < int(LIMITS["longRest"] * 2):
-            detail = (
-                f"最长一段连续休息仅 {top1:.1f}h（要求至少有一段 ≥{LIMITS['longRest']:.0f}h）；"
-                f"最长两段合计 {total:.1f}h"
-            )
-        else:
-            detail = (
-                f"最长两段连续休息为 {top1:.1f}h + {top2:.1f}h = {total:.1f}h，"
-                f"不足 {LIMITS['mainRestTotal']:.0f}h"
-            )
-        violations.append(
-            {
-                "rule": "E",
-                "kind": "split",
-                "day": anchor.day,
-                "date": anchor.isoformat(),
-                "title": "E 休息分段不合规",
-                "actual": round(total, 1),
-                "limit": LIMITS["mainRestTotal"],
-                "top1": round(top1, 1),
-                "top2": round(top2, 1),
-                "window": window,
-                "text": (
-                    f"24小时窗口 {window['label']} 内，{detail}；"
-                    "要求至少 10h 休息可由不超过两段组成，且其中一段 ≥6h"
-                ),
-            }
-        )
+        violations.append({
+            "rule": "R4",
+            "kind": "longestRest24",
+            "day": day,
+            "date": anchor_date(day),
+            "title": RULES["R4"]["title"],
+            "actual": actual,
+            "limit": limit,
+            "longestRest": actual,
+            "restPeriods": payload,
+            "window": window,
+            "text": (
+                f"24小时窗口 {window['label']} 内，与其相交的完整连续休息段最长仅 "
+                f"{actual:.1f}h，低于 {limit:.1f}h 下限；完整休息段："
+                f"{_periods_text(payload)}（不裁剪窗口两端的休息段）。"
+            ),
+        })
 
-    # Stable, intuitive ordering: anchor day, then rule, then kind.
-    rule_order = {"A": 0, "B": 1, "C": 2, "D": 3, "E": 4}
-    kind_order = {
-        "rest24": 0, "rest7d": 1, "work24": 2, "work7d": 3, "split": 4, "stretch": 5,
-    }
+    # R5: one violation per offending work gap between consecutive rest spans.
+    all_gaps = [
+        (rest_spans[i][1], rest_spans[i + 1][0])
+        for i in range(len(rest_spans) - 1)
+    ]
+    for gap_start, gap_end in all_gaps:
+        gap = gap_end - gap_start
+        if gap <= gap_limit:
+            continue
+        day = gap_start // SLOTS_PER_DAY + 1
+        actual = _hours(gap)
+        limit = LIMITS["gapRest"]
+        window = _window_dict(moment(gap_start), moment(gap_end))
+        violations.append({
+            "rule": "R5",
+            "kind": "restGap",
+            "day": day,
+            "date": anchor_date(day),
+            "title": RULES["R5"]["title"],
+            "actual": actual,
+            "limit": limit,
+            "window": window,
+            "text": (
+                f"相邻休息段之间连续工作 {actual:.1f}h，"
+                f"超过 {limit:.1f}h 上限；工作间隔 {window['label']}。"
+            ),
+        })
+
     violations.sort(
-        key=lambda v: (v["day"], rule_order[v["rule"]], kind_order.get(v["kind"], 9))
+        key=lambda v: (v["day"], RULE_ORDER[v["rule"]], v["window"]["start"])
     )
+    row_rule_sets: dict[int, set[str]] = {}
+    for violation in violations:
+        row_rule_sets.setdefault(violation["day"], set()).add(violation["rule"])
+    row_rules = {
+        str(day): sorted(rules, key=lambda code: RULE_ORDER[code])
+        for day, rules in sorted(row_rule_sets.items())
+    }
+
+    max_gap = None
+    if all_gaps:
+        max_gap = _hours(max(b - a for a, b in all_gaps))
 
     return {
         "sheet": crew["sheet"],
@@ -517,17 +551,18 @@ def analyze_crew(crew: dict[str, Any], year: int, month: int) -> dict[str, Any]:
         "watchkeeper": crew["watchkeeper"],
         "ok": not violations,
         "violations": violations,
-        "rowRules": {day: sorted(rules, key=lambda r: rule_order[r]) for day, rules in row_rules.items()},
+        "rowRules": row_rules,
         "stats": {
-            "minRest24": round(min_rest24, 1) if worst24 else None,
-            "maxWork24": round(max_work24 / 2, 1) if worst24 else None,
-            "minRest7d": round(min_rest7d, 1) if min_rest7d is not None else None,
-            "maxWork7d": round(max_work7d, 1) if max_work7d is not None else None,
-            "maxWorkStretch": round(max_work_stretch, 1),
+            "minRest24": _hours(min(value for value, _t in best_rest24.values())),
+            "minRest7d": _hours(min(value for value, _t in best_rest7d.values())),
+            "minLongestRest24": _hours(
+                min(value for value, _t in best_longest24.values())
+            ),
+            "maxRestGap": max_gap,
             "totals": {
-                "work": work_slots / 2,
-                "overtime": ot_slots / 2,
-                "rest": rest_slots / 2,
+                "work": _hours(work_slots),
+                "overtime": _hours(ot_slots),
+                "rest": _hours(rest_slots),
             },
         },
     }

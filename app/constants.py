@@ -1,4 +1,4 @@
-"""Shared constants for the OM35 work/rest checker."""
+"""Shared constants for the OM35 work/rest checker (v2.1, R1/R2/R4/R5)."""
 from __future__ import annotations
 
 MONTH_NAMES = [
@@ -46,22 +46,21 @@ for _alias, _base in {
 }.items():
     RANK_SHEET_BASE.setdefault(_alias, _base)
 
+# v2.1 approved rule constants: all rest is checked in rolling windows that
+# stay inside the entered month.  There are no independent work-hour limits.
+# R3 ("at most two rest periods per 24 h") was removed by user decision.
 LIMITS = {
-    "rest24": 10.0,      # A: minimum rest in any rolling 24 h
-    "rest7d": 77.0,      # B: minimum rest in any rolling 7 days
-    "work24": 14.0,      # C: maximum work in any rolling 24 h
-    "work7d": 72.0,      # D: maximum work in any rolling 7 days
-    "longRest": 6.0,     # E: at least one of the two main rest periods
-    "mainRestTotal": 10.0,  # E: minimum rest that must fit into <=2 periods
-    "workStretch": 14.0,  # E: maximum continuous work / gap between rests
+    "rest24": 10.0,          # R1: minimum rest in any rolling 24 h
+    "rest7d": 77.0,          # R2: minimum rest in any rolling 7 days
+    "longRest": 6.0,         # R4: at least one complete rest span >= 6 h per 24 h
+    "gapRest": 14.0,         # R5: max work gap between consecutive rest spans
 }
 
 RULES = {
-    "A": {"short": "24h 休息 ≥ 10h", "title": "24小时休息不足"},
-    "B": {"short": "7天 休息 ≥ 77h", "title": "7天休息不足"},
-    "C": {"short": "24h 工作 ≤ 14h", "title": "24小时工作超时"},
-    "D": {"short": "7天 工作 ≤ 72h", "title": "7天工作超时"},
-    "E": {"short": "分段/连续工作", "title": "休息分段或连续工作不合规"},
+    "R1": {"short": "24h 休息 ≥10h", "title": "24小时休息不足"},
+    "R2": {"short": "7天 休息 ≥77h", "title": "7天休息不足"},
+    "R4": {"short": "一段连续休息 ≥6h", "title": "24小时内没有连续 6 小时休息"},
+    "R5": {"short": "相邻休息段工作间隔 ≤14h", "title": "相邻休息段间隔超过 14 小时"},
 }
 
 # Worksheet names reserved by the template.

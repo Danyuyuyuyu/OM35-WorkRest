@@ -41,8 +41,10 @@
     analysisError: null,
     lastAnalyzeAt: null,
     analysisSeq: 0,
+    analysisVersion: -1,
     exporting: false,
     reasonsFilter: 'all',
+    rulesFilter: 'all',
     modalMode: 'add',
     editingIndex: -1,
     sheetTouched: false
@@ -54,6 +56,7 @@
   let lastCell = null;
   let toastTimer = null;
   let focusTimer = null;
+  let page1Draft = null;
 
   /* ------------------------------ helpers ------------------------------ */
   function esc(value) {
@@ -83,8 +86,9 @@
     return state.data.crew[state.selected];
   }
   function resultFor(index) {
-    if (!state.analysis || !Array.isArray(state.analysis.crew)) return null;
-    return state.analysis.crew[index] || null;
+    const analysis = freshAnalysis();
+    if (!analysis || !Array.isArray(analysis.crew)) return null;
+    return analysis.crew[index] || null;
   }
   function rankAbbr(rank, sheet) {
     const key = String(rank || '').trim().toUpperCase();
@@ -119,16 +123,230 @@
     if (!state.data) return false;
     return state.data.crew.some((c) => (c.marks || []).some((row) => /[VX]/.test(String(row || ''))));
   }
+  function hasAnyRemarks() {
+    if (!state.data) return false;
+    return state.data.crew.some((c) => Object.keys(c.remarks || {}).some((k) => String(c.remarks[k] || '').trim()));
+  }
+  /* ------------------------------ PAGE 1 schedule template ------------------------------ */
+  /* Shipped fallback rows, identical to app/page1.py DEFAULT_ROWS.  Only used when
+     /api/bootstrap does not provide a valid 20-row page1 array (boot.page1 wins). */
+  const PAGE1_DEFAULTS = [
+    { rank: 'MASTER', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'C/O', watchkeeping: true, sea: '0400-0800 1600-2000', port: '0400-0800 1600-2000' },
+    { rank: '2/O', watchkeeping: true, sea: '0000-0400 1200-1600', port: '0000-0400 1200-1600' },
+    { rank: '3/O', watchkeeping: true, sea: '0800-1200 2000-2400', port: '0800-1200 2000-2400' },
+    { rank: 'C/E', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: '2/E', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
+    { rank: '3/E', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
+    { rank: 'EE', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
+    { rank: 'J/O', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0400-0800 1600-2000' },
+    { rank: 'OS', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0000-0400 1200-1600' },
+    { rank: 'D/C', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 2000-2400' },
+    { rank: 'BOSUN', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'AB1', watchkeeping: true, sea: '0800-1200 2000-2400', port: '0800-1200 2000-2400' },
+    { rank: 'AB2', watchkeeping: true, sea: '0000-0400 1200-1600', port: '0000-0400 1200-1600' },
+    { rank: 'AB3', watchkeeping: true, sea: '0400-0800 1600-2000', port: '0400-0800 1600-2000' },
+    { rank: 'FITTER', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'OLR', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'E/C1', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'E/C2', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
+    { rank: 'C/COOK', watchkeeping: false, sea: '0600-0800 1000-1200 1400-1800', port: '0600-0800 1000-1200 1400-1800' }
+  ];
+  const PAGE1_RANK_ALIASES = { BSN: 'BOSUN', COOK: 'C/COOK', CO: 'C/O', '2O': '2/O', '3O': '3/O', JO: 'J/O', DC: 'D/C', CE: 'C/E', '2E': '2/E', '3E': '3/E', EC1: 'E/C1', EC2: 'E/C2' };
+  const PAGE1_CLOCK_RE = /^(?:(\d{1,2}):(\d{2})|(\d{3,4}))$/;
+  const PAGE1_INTERVAL_SRC = '(\\d{1,2}:\\d{2}|\\d{3,4})\\s*[-–—~～至]\\s*(\\d{1,2}:\\d{2}|\\d{3,4})';
+  const PAGE1_SEPARATORS = ' \t\r\n,，;；、';
+  const PAGE1_LIMITS_FALLBACK = { rest24: 10, rest7d: 77, longRest: 6, gapRest: 14 };
+
+  function normalizePage1Rank(raw) {
+    return String(raw == null ? '' : raw).trim().toUpperCase().replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');
+  }
+  function page1OnlySeparators(text) {
+    for (let i = 0; i < text.length; i += 1) if (PAGE1_SEPARATORS.indexOf(text[i]) < 0) return false;
+    return true;
+  }
+  function page1ClockText(minutes) {
+    return minutes === 1440 ? '2400' : PAD(Math.floor(minutes / 60)) + PAD(minutes % 60);
+  }
+  function parsePage1Clock(token, isEnd) {
+    const m = PAGE1_CLOCK_RE.exec(token);
+    if (!m) throw new Error('时间“' + token + '”格式不正确，请用 HHMM 或 HH:MM，例如 0800-1200');
+    let hour;
+    let minute;
+    if (m[1] !== undefined) {
+      hour = Number(m[1]); minute = Number(m[2]);
+    } else {
+      const digits = m[3];
+      if (digits.length === 3) { hour = Number(digits[0]); minute = Number(digits.slice(1)); }
+      else { hour = Number(digits.slice(0, 2)); minute = Number(digits.slice(2)); }
+    }
+    if (minute >= 60) throw new Error('时间“' + token + '”的分钟数无效');
+    if (hour > 24 || (hour === 24 && (minute !== 0 || !isEnd))) throw new Error('时间“' + token + '”超出范围（00:00–24:00，且 2400 只能作为结束时间）');
+    if (minute !== 0 && minute !== 30) throw new Error('时间“' + token + '”须按 30 分钟对齐（分钟只能是 00 或 30）');
+    return hour * 60 + minute;
+  }
+  /* Mirrors app/page1.py parse_schedule(): validates intervals and returns the
+     occupied half-hour slot set plus work/rest hours. Never throws. */
+  function parsePage1Schedule(text) {
+    try {
+      if (typeof text !== 'string') throw new Error('工作时间段必须是文本');
+      const raw = text.trim();
+      if (!raw) return { ok: true, intervals: [], slots: new Set(), work: 0, rest: 24, canonical: '' };
+      const intervals = [];
+      const occupied = new Set();
+      const re = new RegExp(PAGE1_INTERVAL_SRC, 'g');
+      let pos = 0;
+      let match;
+      while ((match = re.exec(raw)) !== null) {
+        const between = raw.slice(pos, match.index);
+        if (!page1OnlySeparators(between)) throw new Error('无法识别“' + between.trim() + '”；时间段请用空格、逗号或分号分隔');
+        if (intervals.length && !between) throw new Error('相邻的工作时间段之间请用空格、逗号或分号分隔');
+        const start = parsePage1Clock(match[1], false);
+        const end = parsePage1Clock(match[2], true);
+        if (start === end) throw new Error('时间段“' + match[0] + '”的开始与结束时间相同，不能为零时长');
+        let duration;
+        if (end > start) duration = end - start;
+        else if (end === 1440) duration = 1440 - start;
+        else duration = end + 1440 - start;
+        const used = new Set();
+        const firstSlot = start / 30;
+        for (let i = 0; i < duration / 30; i += 1) used.add((firstSlot + i) % 48);
+        used.forEach((slot) => { if (occupied.has(slot)) throw new Error('时间段“' + match[0] + '”与之前的时间段重叠'); });
+        used.forEach((slot) => occupied.add(slot));
+        intervals.push({ start: start, end: end, duration: duration, slots: used, text: page1ClockText(start) + '-' + page1ClockText(end) });
+        if (intervals.length > 12) throw new Error('每个排班最多填写 12 个工作时段');
+        pos = match.index + match[0].length;
+      }
+      const trailing = raw.slice(pos);
+      if (!page1OnlySeparators(trailing)) throw new Error('无法识别“' + trailing.trim() + '”；请使用 HHMM-HHMM，例如 0800-1200');
+      if (!intervals.length) throw new Error('未找到有效的时间段，请填写 HHMM-HHMM，例如 0800-1200');
+      const work = occupied.size / 2;
+      return { ok: true, intervals: intervals, slots: occupied, work: work, rest: 24 - work, canonical: intervals.map((it) => it.text).join(' ') };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) ? err.message : '排班格式不正确' };
+    }
+  }
+  function formatPage1Hours(value) {
+    const n = Number(value);
+    return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+  }
+  function isPage1Rows(rows) {
+    return Array.isArray(rows) && rows.length === 20 && rows.every((r) => r && typeof r === 'object' && typeof r.rank === 'string' && typeof r.sea === 'string' && typeof r.port === 'string');
+  }
+  /* Default = boot.page1 (from template.xlsx PAGE 1) when present and valid; otherwise built-in rows. */
+  function defaultPage1() {
+    if (boot && isPage1Rows(boot.page1)) {
+      const rows = deepClone(boot.page1);
+      if (rows.every((r) => parsePage1Schedule(r.sea).ok && parsePage1Schedule(r.port).ok)) return rows;
+    }
+    return deepClone(PAGE1_DEFAULTS);
+  }
+  function currentPage1Rows() {
+    if (state.data && isPage1Rows(state.data.page1)) {
+      const rows = deepClone(state.data.page1);
+      if (rows.every((r) => parsePage1Schedule(r.sea).ok && parsePage1Schedule(r.port).ok)) return rows;
+    }
+    return defaultPage1();
+  }
+  function ruleLimit(key) {
+    const L = (boot && boot.limits) || {};
+    const v = L[key];
+    return (v === null || v === undefined || v === '') ? PAGE1_LIMITS_FALLBACK[key] : String(v);
+  }
+
+  function ruleCodes() {
+    const rules = (boot && boot.rules && typeof boot.rules === 'object') ? boot.rules : {};
+    /* R3 was removed in v2.1; ignore it defensively even if an older backend still returns it. */
+    return Object.keys(rules).filter((code) => code !== 'R3');
+  }
+  function rulesLabel() {
+    const codes = ruleCodes().slice().sort();
+    if (!codes.length) return '内置规则';
+    const parsed = codes.map((c) => /^([A-Za-z]+)(\d+)$/.exec(c));
+    const sequential = parsed.every(Boolean) && parsed.every((m, i) => i === 0 || (m[1] === parsed[0][1] && Number(m[2]) === Number(parsed[0][2]) + i));
+    return sequential && codes.length > 1 ? codes[0] + '–' + codes[codes.length - 1] : codes.join('、');
+  }
+  function populateRuleFilter() {
+    const sel = $('#reasons-rule-filter');
+    if (!sel) return;
+    const rules = (boot && boot.rules) || {};
+    const codes = ruleCodes();
+    sel.innerHTML = '';
+    const add = (value, label) => {
+      const opt = document.createElement('option');
+      opt.value = value; opt.textContent = label; sel.appendChild(opt);
+    };
+    add('all', '全部规则');
+    codes.slice().sort().forEach((code) => {
+      const meta = rules[code] || {};
+      add(code, code + (meta.short ? ' · ' + meta.short : (meta.title ? ' · ' + meta.title : '')));
+    });
+    const valid = state.rulesFilter === 'all' || codes.indexOf(state.rulesFilter) >= 0;
+    sel.value = valid ? state.rulesFilter : 'all';
+  }
+  function rulesFootHtml() {
+    const codes = ruleCodes();
+    const use = (code) => codes.length ? codes.indexOf(code) >= 0 : true;
+    const parts = [];
+    if (use('R1')) parts.push('R1 任意 24h 休息 ≥' + esc(ruleLimit('rest24')) + 'h');
+    if (use('R2')) parts.push('R2 任意 7 天休息 ≥' + esc(ruleLimit('rest7d')) + 'h');
+    if (use('R4')) parts.push('R4 任意 24h 窗口须有一段与其相交的完整连续休息段 ≥' + esc(ruleLimit('longRest')) + 'h（不裁剪窗口两端）');
+    if (use('R5')) parts.push('R5 整月相邻完整休息段之间的工作间隔 ≤' + esc(ruleLimit('gapRest')) + 'h');
+    return '<strong>口径提示：</strong>' + parts.join('；') + '。窗口仅在本月内滑动、不跨月；空白 = 休息（含 30 分钟短休），V/X 均计工作；R4/R5 的完整连续休息段以整月为界、不裁剪。点击“规则 ' + esc(rulesLabel()) + ' 说明”查看完整口径与法规说明。';
+  }
+  /* R3 was removed from the rule set; ignore any stale R3 entries defensively. */
+  function visibleViolations(list) {
+    return (Array.isArray(list) ? list : []).filter((v) => v && v.rule !== 'R3');
+  }
+  function visibleRowRules(rules) {
+    return (Array.isArray(rules) ? rules : []).filter((code) => code !== 'R3');
+  }
+  function visibleTotals(analysis) {
+    let total = 0;
+    let crews = 0;
+    if (analysis && Array.isArray(analysis.crew)) {
+      analysis.crew.forEach((c) => {
+        const n = visibleViolations(c && c.violations).length;
+        total += n;
+        if (n > 0) crews += 1;
+      });
+    }
+    return { total: total, crews: crews };
+  }
+  /* A result is only usable for display/export when it belongs to the
+     current data version and no newer check is in flight or failed. */
+  function freshAnalysis() {
+    if (state.analyzing || state.analysisError || !state.analysis) return null;
+    if (state.analysisVersion !== state.editVersion) return null;
+    return state.analysis;
+  }
+  function isAnalysisFresh() {
+    return !!freshAnalysis();
+  }
+  function refreshAnalysisUI() {
+    renderRoster();
+    renderCrewMeta();
+    applyRowHighlights();
+    renderReasons();
+    renderSummary();
+    updateStatus();
+  }
   function invalidateAnalysis() {
+    const hadJudgement = state.analysis !== null || state.analysisError !== null || state.analysisVersion !== -1;
     state.analysis = null;
     state.analysisError = null;
+    state.analysisVersion = -1;
+    state.lastAnalyzeAt = null;
+    state.analysisSeq += 1;
+    return hadJudgement;
   }
-  function touch(invalidate) {
+  function touch() {
     state.dirty = true;
     state.exportedAt = null;
     state.editVersion += 1;
-    if (invalidate) invalidateAnalysis();
+    const hadJudgement = invalidateAnalysis();
     updateStatus();
+    if (hadJudgement) refreshAnalysisUI();
   }
 
   /* ------------------------------ toast / fatal ------------------------------ */
@@ -205,12 +423,12 @@
     state.data.crew.forEach((c, i) => {
       const res = resultFor(i);
       let badge;
-      if (state.analysisError) badge = '<span class="roster-badge pending" title="检查失败">!</span>';
-      else if (!res) badge = '<span class="roster-badge pending" title="检查中">…</span>';
-      else if (res.violations.length) badge = `<span class="roster-badge bad" title="${res.violations.length} 项违规">${res.violations.length}</span>`;
-      else badge = '<span class="roster-badge ok" title="本页合规">✓</span>';
+      if (state.analysisError) badge = '<span class="roster-badge pending" title="检查失败，未给出结论">!</span>';
+      else if (state.analyzing || !state.analysis || !res) badge = '<span class="roster-badge pending" title="检查中，尚未出结果">…</span>';
+      else if (visibleViolations(res.violations).length) { const n = visibleViolations(res.violations).length; badge = `<span class="roster-badge bad" title="${n} 项违规">${n}</span>`; }
+      else badge = '<span class="roster-badge ok" title="本页未检出违规（仅内置规则自动检查）">✓</span>';
       const active = i === state.selected;
-      html += `<button type="button" class="roster-item${active ? ' active' : ''}" data-index="${i}" title="切换至 ${esc(c.name)}" aria-current="${active ? 'true' : 'false'}">
+      html += `<button type="button" class="roster-item${active ? ' active' : ''}" data-index="${i}" title="切换至 ${esc(c.name)}（WatchKeeper 仅显示，不参与检查）" aria-current="${active ? 'true' : 'false'}">
         <span class="roster-avatar">${esc(rankAbbr(c.rank, c.sheet))}</span>
         <span class="roster-text">
           <span class="r-name">${esc(c.name)}</span>
@@ -221,6 +439,12 @@
     });
     list.innerHTML = html;
     list.scrollTop = scrollTop;
+    const addBtn = $('#btn-add-crew');
+    if (addBtn) {
+      const full = state.data.crew.length >= 80;
+      addBtn.disabled = full;
+      addBtn.title = full ? '人员数量已达 80 人上限' : '添加人员';
+    }
   }
 
   /* ------------------------------ rendering: crew head ------------------------------ */
@@ -231,52 +455,58 @@
     $('#crew-name').textContent = c.name;
     $('#crew-rank').textContent = c.rank;
     $('#crew-sheet').textContent = '工作表：' + String(c.sheet || '').trim();
-    $('#crew-watch').textContent = 'WatchKeeper：' + (c.watchkeeper ? 'Y（值班）' : 'N（不值班）');
+    const watchEl = $('#crew-watch');
+    watchEl.textContent = 'WatchKeeper：' + (c.watchkeeper ? 'Y' : 'N') + '（仅显示，不参与检查）';
+    watchEl.title = 'WatchKeeper 仅用于界面显示并写入 Excel 表头，不参与任何规则或统计判定。';
 
     const res = resultFor(state.selected);
     const chip = $('#crew-violation-chip');
     if (state.analysisError) {
       chip.className = 'chip chip-error';
-      chip.innerHTML = '检查失败';
-      chip.removeAttribute('data-scroll-reasons');
-    } else if (state.analyzing || !state.analysis) {
+      chip.textContent = '检查失败';
+      chip.title = '检查失败，未给出结论；点击查看详情';
+      chip.setAttribute('data-scroll-reasons', '1');
+    } else if (!isAnalysisFresh() || !res) {
       chip.className = 'chip chip-pending';
-      chip.innerHTML = '检查中…';
+      chip.textContent = '检查中…';
+      chip.title = '正在检查，检查完成前不显示旧结论';
       chip.removeAttribute('data-scroll-reasons');
-    } else if (res && res.violations.length === 0) {
+    } else if (res && visibleViolations(res.violations).length === 0) {
       chip.className = 'chip chip-ok';
-      chip.innerHTML = '✓ 本页合规';
+      chip.textContent = '✓ 本页未检出违规';
+      chip.title = '仅按内置规则自动检查，不构成正式合规认定';
       chip.removeAttribute('data-scroll-reasons');
     } else if (res) {
+      const vCount = visibleViolations(res.violations).length;
       chip.className = 'chip chip-bad';
-      chip.innerHTML = '本页 ' + res.violations.length + ' 项违规 · 查看原因';
+      chip.textContent = '本页 ' + vCount + ' 项违规 · 查看原因';
+      chip.title = '点击查看本页违规原因';
       chip.setAttribute('data-scroll-reasons', '1');
-    } else {
-      chip.className = 'chip chip-pending';
-      chip.innerHTML = '检查中…';
-      chip.removeAttribute('data-scroll-reasons');
     }
 
     const statsBox = $('#crew-stats');
-    if (!res) {
-      statsBox.innerHTML = '<span class="stats-empty">统计将在检查完成后显示。</span>';
-    } else {
-      const s = res.stats || {};
-      const t = s.totals || {};
-      const stat = (label, value, warn) => `<span class="stat${warn ? ' is-warn' : ''}"><b>${fmtH(value)}h</b>${label}</span>`;
-      const warnA = res.violations.some((v) => v.rule === 'A');
-      const warnB = res.violations.some((v) => v.rule === 'B');
-      const warnC = res.violations.some((v) => v.rule === 'C');
-      const warnD = res.violations.some((v) => v.rule === 'D');
-      const warnE = res.violations.some((v) => v.rule === 'E');
-      statsBox.innerHTML = [
-        `<span class="stat"><b>${fmtH(t.work)}h</b>总工作</span>`,
-        `<span class="stat"><b>${fmtH(t.overtime)}h</b>加班 X</span>`,
-        stat('最长连续工作', s.maxWorkStretch, warnE && s.maxWorkStretch > (boot && boot.limits ? boot.limits.workStretch : 14)),
-        stat('24h 最低休息', s.minRest24, warnA),
-        stat('7天最低休息', s.minRest7d, warnB)
-      ].join('');
+    if (state.analysisError) {
+      statsBox.innerHTML = '<span class="stats-empty">检查失败，暂不显示旧统计；修正数据或重试后重新检查。</span>';
+      return;
     }
+    if (!isAnalysisFresh() || !res) {
+      statsBox.innerHTML = '<span class="stats-empty">正在检查，完成后显示本页统计。</span>';
+      return;
+    }
+    const s = res.stats || {};
+    const t = s.totals || {};
+    const L = (boot && boot.limits) || {};
+    const hasVal = (v) => v !== null && v !== undefined && !Number.isNaN(Number(v));
+    const statH = (label, value, warn, title) => `<span class="stat${warn ? ' is-warn' : ''}" title="${esc(title || '')}"><b>${fmtH(value)}${hasVal(value) ? 'h' : ''}</b>${esc(label)}</span>`;
+    statsBox.innerHTML = [
+      statH('总工作', t.work, false, 'V 与 X 均计为工作；仅作信息统计，不设独立总工时上限。'),
+      statH('加班 X', t.overtime, false, 'X 格计为加班，同时计入总工作；仅作信息统计。'),
+      statH('总休息', t.rest, false, '空白格计为休息（含 30 分钟短休）；仅作信息统计。'),
+      statH('24h 最低休息', s.minRest24, hasVal(s.minRest24) && s.minRest24 < L.rest24, `所有 24h 滑动窗口中的最低休息时长；低于 ${L.rest24}h 触发 R1。`),
+      statH('7天最低休息', s.minRest7d, hasVal(s.minRest7d) && s.minRest7d < L.rest7d, `所有 7 天滑动窗口中的最低休息时长；低于 ${L.rest7d}h 触发 R2。`),
+      statH('24h 单段休息最低值', s.minLongestRest24, hasVal(s.minLongestRest24) && s.minLongestRest24 < L.longRest, `所有与 24h 窗口相交的完整连续休息段中，最长一段的最小值；低于 ${L.longRest}h 触发 R4（完整休息段不因窗口边界裁剪）。`),
+      statH('相邻休息最长间隔', s.maxRestGap, hasVal(s.maxRestGap) && s.maxRestGap > L.gapRest, `整月相邻完整休息段之间的最长工作间隔；超过 ${L.gapRest}h 触发 R5；不足两段完整休息段时显示 —。`)
+    ].join('');
   }
 
   /* ------------------------------ rendering: toolbar ------------------------------ */
@@ -304,6 +534,12 @@
     html += '</tr></thead>';
     return html;
   }
+  function cellAriaLabel(day, slot, ch) {
+    const month = (state.data && state.data.month) ? state.data.month + '月' : '';
+    const time = PAD(Math.floor(slot / 2)) + ':' + (slot % 2 === 0 ? '00' : '30');
+    const mark = ch === 'V' ? '工作 V' : ch === 'X' ? '加班 X' : '空白（休息）';
+    return month + day + '日 ' + time + ' ' + mark;
+  }
   function renderGrid() {
     const c = crew();
     const table = $('#schedule-grid');
@@ -318,7 +554,9 @@
         let cls = 'cell ' + (slot % 2 === 0 ? 'slot-even' : 'slot-odd');
         if (ch === 'V') cls += ' v';
         else if (ch === 'X') cls += ' x';
-        cells += `<td class="${cls}" data-day="${day}" data-slot="${slot}">${ch === 'V' ? 'V' : ch === 'X' ? 'X' : ''}</td>`;
+        const tabindex = (day === 1 && slot === 0) ? '0' : '-1';
+        const shown = ch === 'V' ? 'V' : ch === 'X' ? 'X' : '';
+        cells += `<td class="${cls}" data-day="${day}" data-slot="${slot}" tabindex="${tabindex}" aria-label="${esc(cellAriaLabel(day, slot, ch))}">${shown}</td>`;
       }
       html += `<tr class="day-row" data-day="${day}">
         <th class="day-head" scope="row"><div class="day-inner"><span class="dnum">${PAD(day)}</span><span class="dow">${weekdayOf(day)}</span><span class="dflag" aria-hidden="true"></span></div></th>${cells}</tr>`;
@@ -329,16 +567,17 @@
   }
   function applyRowHighlights() {
     const res = resultFor(state.selected);
-    const map = (res && res.rowRules) || {};
+    const map = (res && res.rowRules) || ({});
     $$('#schedule-grid tbody tr[data-day]').forEach((tr) => {
       const day = Number(tr.dataset.day);
-      const rules = map[String(day)] || map[day] || [];
+      const rules = visibleRowRules(map[String(day)] || map[day] || []);
       const bad = rules.length > 0;
       tr.classList.toggle('row-bad', bad);
       const flag = tr.querySelector('.dflag');
       if (flag) {
         flag.textContent = bad ? '!' : '';
-        flag.title = bad ? ('违规规则：' + rules.join(' / ')) : '';
+        if (bad) flag.title = '违规规则：' + rules.join(' / ') + '（锚点日）';
+        else flag.removeAttribute('title');
       }
     });
   }
@@ -360,17 +599,17 @@
     </div>`;
   }
   function violationCard(v, index) {
-    const meta = v.kind === 'split'
-      ? `最长两段：${fmtH(v.top1)}h + ${fmtH(v.top2)}h = ${fmtH(v.actual)}h（需 ≥${fmtH(v.limit)}h，且一段 ≥6h）`
-      : '';
     const shortDate = String(v.date || '').slice(5);
-    return `<article class="reason-card" data-crew-index="${index}" data-day="${v.day}" tabindex="0" role="button" aria-label="规则 ${esc(v.rule)}：${esc(v.title)}，${esc(v.date || '')}，点击跳到对应人员与行">
+    const winLabel = (v.window && v.window.label) ? String(v.window.label) : '';
+    const text = String(v.text || '');
+    const meta = winLabel && text.indexOf(winLabel) < 0 ? `窗口：${winLabel}` : '';
+    return `<article class="reason-card" data-crew-index="${index}" data-day="${v.day}" tabindex="0" role="button" aria-label="规则 ${esc(v.rule)}：${esc(v.title)}，${esc(v.date || '')}${winLabel ? '，窗口 ' + esc(winLabel) : ''}，点击跳到对应人员与行">
       <div class="reason-top">
         <span class="rule-chip">${esc(v.rule)}</span>
         <span class="reason-title">${esc(v.title)}</span>
         <span class="day-chip" title="${esc(v.date || '')}">${esc(shortDate)}</span>
       </div>
-      <p class="reason-text">${esc(v.text)}</p>
+      <p class="reason-text">${esc(text)}</p>
       ${meta ? `<div class="reason-meta">${esc(meta)}</div>` : ''}
     </article>`;
   }
@@ -378,50 +617,61 @@
     const body = $('#reasons-body');
     if (!body || !state.data) return;
     const filter = state.reasonsFilter;
+    const ruleFilter = state.rulesFilter || 'all';
+    const matchRule = (v) => ruleFilter === 'all' || v.rule === ruleFilter;
+    const analysis = freshAnalysis();
     const sel = resultFor(state.selected);
-    const selCount = sel ? sel.violations.length : null;
-    const allCount = state.analysis ? state.analysis.totalViolations : null;
+    const selList = sel ? visibleViolations(sel.violations).filter(matchRule) : null;
+    const allCount = analysis ? analysis.crew.reduce((acc, c) => acc + visibleViolations(c.violations).filter(matchRule).length, 0) : null;
     const btnSel = $('#reasons-filter-selected');
     const btnAll = $('#reasons-filter-all');
     btnSel.classList.toggle('active', filter === 'selected');
     btnAll.classList.toggle('active', filter === 'all');
     btnSel.setAttribute('aria-selected', filter === 'selected' ? 'true' : 'false');
     btnAll.setAttribute('aria-selected', filter === 'all' ? 'true' : 'false');
-    $('#reason-count-selected').textContent = state.analysisError ? '!' : (selCount === null ? '…' : String(selCount));
+    $('#reason-count-selected').textContent = state.analysisError ? '!' : (selList === null ? '…' : String(selList.length));
     $('#reason-count-all').textContent = state.analysisError ? '!' : (allCount === null ? '…' : String(allCount));
+    const ruleSel = $('#reasons-rule-filter');
+    if (ruleSel && ruleSel.value !== ruleFilter) ruleSel.value = ruleFilter;
 
     if (state.analysisError) {
       body.classList.remove('is-pending');
-      body.innerHTML = emptyState('error', '检查失败', '当前数据未通过检查，请根据提示修改后重试。', state.analysisError);
+      body.innerHTML = emptyState('error', '检查失败', '当前数据未通过检查，请根据提示修改后重试，或点击下方重新检查。', state.analysisError) + '<div class="empty-actions"><button type="button" class="btn btn-small btn-outline" data-retry-analysis>重新检查</button></div>';
       return;
     }
-    if (!state.analysis) {
+    if (!analysis) {
       body.classList.remove('is-pending');
-      body.innerHTML = emptyState('loading', '正在检查', '正在按规则 A–E 检查整月日期与滚动窗口。');
+      body.innerHTML = emptyState('loading', '正在检查', '正在按规则 ' + rulesLabel() + ' 检查整月日期与滑动窗口。');
       return;
     }
-    body.classList.toggle('is-pending', !!state.analyzing);
+    body.classList.remove('is-pending');
 
     let html = '';
     if (filter === 'selected') {
       if (!sel) {
         html = emptyState('loading', '正在检查', '稍候，正在检查当前人员。');
-      } else if (sel.violations.length === 0) {
-        html = emptyState('ok', '本页合规', '当前人员所有 24 小时 / 7 天窗口与休息分段均符合 A–E。');
+      } else if (selList.length === 0) {
+        html = emptyState('ok', ruleFilter === 'all' ? '本页未检出违规' : '当前筛选下本页未检出违规',
+          ruleFilter === 'all'
+            ? '当前人员未检出 ' + rulesLabel() + ' 中任何规则的违规。'
+            : '当前人员在该规则下无匹配项；不代表全部规则均无违规。');
       } else {
-        html = sel.violations.map((v) => violationCard(v, state.selected)).join('');
+        html = selList.map((v) => violationCard(v, state.selected)).join('');
       }
     } else {
-      const groups = state.analysis.crew.map((c, i) => ({ c: c, i: i })).filter((x) => x.c.violations.length > 0);
+      const groups = analysis.crew.map((c, i) => ({ c: c, i: i, list: visibleViolations(c.violations).filter(matchRule) })).filter((x) => x.list.length > 0);
       if (!groups.length) {
-        html = emptyState('ok', '全部人员合规', '所有人员的 24 小时 / 7 天窗口与休息分段均符合 A–E。');
+        html = emptyState('ok', ruleFilter === 'all' ? '全部人员未检出违规' : '当前筛选下未检出违规',
+          ruleFilter === 'all'
+            ? '所有人员未检出 ' + rulesLabel() + ' 中任何规则的违规。'
+            : '在该规则下没有匹配的违规项；不代表全部规则均无违规。');
       } else {
         html = groups.map((g) => {
           const c = g.c;
           return `<button type="button" class="reason-group-head" data-crew-index="${g.i}" title="切换至 ${esc(c.name)}">
             <span class="grp-left"><span class="grp-sheet">${esc(String(c.sheet || '').trim())}</span><span class="grp-name">${esc(c.name)}</span></span>
-            <span class="grp-count">${c.violations.length} 项</span>
-          </button>` + c.violations.map((v) => violationCard(v, g.i)).join('');
+            <span class="grp-count">${g.list.length} 项</span>
+          </button>` + g.list.map((v) => violationCard(v, g.i)).join('');
         }).join('');
       }
     }
@@ -457,31 +707,47 @@
   function renderSummary() {
     const pill = $('#summary-pill');
     if (!pill) return;
+    const analysis = freshAnalysis();
     let cls = 'is-pending';
     let text = '正在检查…';
     if (state.analysisError) {
       cls = 'is-error';
       text = '检查失败';
-    } else if (state.analyzing || !state.analysis) {
+    } else if (!analysis) {
       cls = 'is-pending';
       text = '正在检查…';
-    } else if (state.analysis.totalViolations > 0) {
-      cls = 'is-bad';
-      text = state.analysis.totalViolations + ' 项违规 · 涉及 ' + state.analysis.crewsWithViolations + ' 人';
     } else {
-      cls = 'is-ok';
-      text = '全部合规';
+      const totals = visibleTotals(analysis);
+      if (totals.total > 0) {
+        cls = 'is-bad';
+        text = totals.total + ' 项违规 · 涉及 ' + totals.crews + ' 人';
+      } else {
+        cls = 'is-ok';
+        text = '未检出违规（0 项）';
+      }
     }
     pill.className = 'summary-pill ' + cls;
     pill.innerHTML = '<span class="dot"></span><span>' + esc(text) + '</span>';
+    pill.title = '仅按内置规则 ' + rulesLabel() + ' 自动检查，不构成正式合规认定';
 
     const timeEl = $('#analysis-time');
     if (timeEl) {
       if (state.analyzing) timeEl.textContent = '正在检查…';
       else if (state.analysisError) timeEl.textContent = '检查失败';
-      else if (state.analysis && state.lastAnalyzeAt) timeEl.textContent = '最近检查 ' + timeHMS(state.lastAnalyzeAt);
+      else if (analysis && state.lastAnalyzeAt) timeEl.textContent = '最近检查 ' + timeHMS(state.lastAnalyzeAt);
       else timeEl.textContent = '—';
     }
+  }
+  function syncExportButton() {
+    const btn = $('#btn-export');
+    if (!btn) return;
+    let reason = '';
+    if (state.exporting) reason = '正在生成 Excel…';
+    else if (!state.data) reason = '正在载入数据…';
+    else if (state.analysisError) reason = '检查失败，请修正数据或重试后再导出';
+    else if (state.analyzing || !isAnalysisFresh()) reason = '正在检查最新修改，完成前不能导出';
+    btn.disabled = !!reason;
+    btn.title = reason || '按原模板格式导出 Excel（当前检查已完成；检查结果仅在界面提示）';
   }
   function updateStatus() {
     const box = $('#save-state');
@@ -498,6 +764,7 @@
     if (cls) box.classList.add(cls);
     if (textEl) textEl.textContent = text;
     box.title = text;
+    syncExportButton();
   }
 
   function renderAll() {
@@ -516,18 +783,18 @@
     if (!state.data) return;
     window.clearTimeout(analyzeTimer);
     state.analysisSeq += 1;
-    const wasIdle = !state.analyzing || !!state.analysisError;
     state.analyzing = true;
     state.analysisError = null;
-    if (wasIdle) {
-      updateStatus();
-      renderSummary();
-    }
+    state.analysis = null;
+    state.analysisVersion = -1;
+    state.lastAnalyzeAt = null;
+    refreshAnalysisUI();
     const seq = state.analysisSeq;
     analyzeTimer = window.setTimeout(() => { runAnalyze(seq); }, delay === undefined ? 260 : delay);
   }
   async function runAnalyze(seq) {
     const snapshot = deepClone(state.data);
+    const versionAtRequest = state.editVersion;
     let error = null;
     let analysis = null;
     try {
@@ -546,14 +813,17 @@
     } catch (err) {
       error = '无法连接本地检查服务，请确认程序窗口仍在运行。';
     }
-    if (seq !== state.analysisSeq) return; // a newer edit is already queued
+    // Ignore responses that do not belong to the latest edit and request.
+    if (seq !== state.analysisSeq || versionAtRequest !== state.editVersion) return;
     if (error) {
       state.analysis = null;
       state.analysisError = error;
+      state.analysisVersion = -1;
       state.lastAnalyzeAt = null;
     } else {
       state.analysis = analysis;
       state.analysisError = null;
+      state.analysisVersion = versionAtRequest;
       state.lastAnalyzeAt = new Date();
     }
     state.analyzing = false;
@@ -576,8 +846,9 @@
     const newMonth = Number($('#month').value);
     if (newYear === state.data.year && newMonth === state.data.month) return;
     const marks = hasAnyMarks();
-    if (marks) {
-      const ok = window.confirm(`切换至 ${newYear} 年 ${newMonth} 月将清空所有人员的 V/X 记录（人员、船舶信息和备注保留）。\n\n是否继续？`);
+    const hasRemarks = hasAnyRemarks();
+    if (marks || hasRemarks) {
+      const ok = window.confirm(`切换至 ${newYear} 年 ${newMonth} 月将清空所有人员的 V/X 记录${hasRemarks ? '，并删除备注中超出新月天数的条目' : ''}（人员、船舶信息与仍在新月天数内的备注保留）。\n\n是否继续？`);
       if (!ok) { syncMonthSelects(); return; }
     }
     const dim = new Date(Date.UTC(newYear, newMonth, 0)).getUTCDate();
@@ -603,22 +874,24 @@
   }
   function onLoadSample() {
     if (!state.data) return;
-    if (state.dirty) {
-      const ok = window.confirm('载入示例将覆盖当前所有编辑（船舶信息、人员、V/X 与备注），是否继续？');
-      if (!ok) return;
-    }
+    const ok = window.confirm('载入示例将覆盖当前所有内容（船舶信息、人员、V/X 与备注），无法撤销。是否继续？');
+    if (!ok) return;
     state.data = deepClone(boot.sample);
+    state.data.page1 = defaultPage1();
     state.selected = 0;
     state.brush = 'V';
     state.dirty = false;
     state.exportedAt = null;
     state.editVersion += 1;
     state.reasonsFilter = 'all';
+    state.rulesFilter = 'all';
+    syncMonthSelects();
+    populateRuleFilter();
     state.lastAnalyzeAt = null;
     invalidateAnalysis();
     renderAll();
     scheduleAnalyze(30);
-    showToast('已载入示例数据：ASL HAIPHONG / 2026-11。', 'ok', 3200);
+    showToast('已载入示例数据：' + state.data.ship.name + ' / ' + state.data.year + '-' + PAD(state.data.month) + '。', 'ok', 3200);
   }
   function onClearHours() {
     if (!state.data) return;
@@ -658,6 +931,10 @@
   function openCrewModal(mode) {
     if (!state.data) return;
     state.modalMode = mode === 'edit' ? 'edit' : 'add';
+    if (state.modalMode === 'add' && state.data.crew.length >= 80) {
+      showToast('人员数量已达 80 人上限，请先删除不再需要的人员。', 'error', 3600);
+      return;
+    }
     state.editingIndex = state.modalMode === 'edit' ? state.selected : -1;
     state.sheetTouched = state.modalMode === 'edit';
     clearCrewError();
@@ -693,6 +970,7 @@
     };
   }
   function validateCrewForm(v, selfIndex) {
+    if (selfIndex < 0 && state.data.crew.length >= 80) return { field: null, message: '人员数量不能超过 80 人（当前已达上限）。' };
     if (!v.rank) return { field: '#f-rank', message: '请填写职位（Rank），例如 MASTER / AB / OS。' };
     if (v.rank.length > 24) return { field: '#f-rank', message: '职位不能超过 24 个字符。' };
     if (!v.name) return { field: '#f-name', message: '请填写姓名（Name）。' };
@@ -799,6 +1077,7 @@
     });
     c.remarks = map;
     touch();
+    scheduleAnalyze();
     $('#remarks-dialog').close();
     showToast('备注已保存；导出 Excel 时会写入 Remark 栏。', 'ok', 3000);
   }
@@ -807,38 +1086,257 @@
     showToast('已清空输入；点击「保存备注」后生效。', '', 3000);
   }
 
+
+  /* ------------------------------ PAGE 1 modal ------------------------------ */
+  function page1Input(i, col) { return document.querySelector('#page1-rows input[data-row="' + i + '"][data-col="' + col + '"]'); }
+  function page1ErrorEl(i, col) { return document.querySelector('#page1-rows [data-error="' + i + '-' + col + '"]'); }
+  function page1TotalsEl(i) { return document.querySelector('#page1-rows [data-totals="' + i + '"]'); }
+  function page1RowsHtml(rows) {
+    return rows.map(function (row, i) {
+      const watch = !!row.watchkeeping;
+      return '<tr data-row="' + i + '">' +
+        '<th scope="row" class="p1-rank"><span class="p1-rank-name">' + esc(row.rank) + '</span></th>' +
+        '<td class="p1-watch"><span class="p1-tag ' + (watch ? 'is-watch' : 'is-off') + '">' + (watch ? '值班' : '非值班') + '</span></td>' +
+        '<td class="p1-cell"><input type="text" class="p1-input" data-row="' + i + '" data-col="sea" value="' + esc(row.sea || '') + '" spellcheck="false" autocomplete="off" aria-label="' + esc(row.rank) + ' 海上工作时间" placeholder="如 0800-1200 1300-1700"><div class="p1-field-error" data-error="' + i + '-sea" hidden></div></td>' +
+        '<td class="p1-cell"><input type="text" class="p1-input" data-row="' + i + '" data-col="port" value="' + esc(row.port || '') + '" spellcheck="false" autocomplete="off" aria-label="' + esc(row.rank) + ' 在港工作时间" placeholder="如 0800-1200 2000-2400"><div class="p1-field-error" data-error="' + i + '-port" hidden></div></td>' +
+        '<td class="p1-totals" data-totals="' + i + '"></td>' +
+      '</tr>';
+    }).join('');
+  }
+  function updatePage1RowTotals(i) {
+    const cell = page1TotalsEl(i);
+    if (!cell) return;
+    const parts = ['sea', 'port'].map(function (col) {
+      const input = page1Input(i, col);
+      const parsed = parsePage1Schedule(input ? input.value : '');
+      const label = col === 'sea' ? '海' : '港';
+      if (!parsed.ok) return '<span class="p1-total-line is-bad">' + label + '：时间有误</span>';
+      return '<span class="p1-total-line"><span class="p1-total-col">' + label + '</span> 工 <b>' + esc(formatPage1Hours(parsed.work)) + 'h</b> / 休 <b>' + esc(formatPage1Hours(parsed.rest)) + 'h</b></span>';
+    });
+    cell.innerHTML = parts.join('');
+  }
+  function page1InvalidCount() {
+    return $$('#page1-rows input.p1-input').filter(function (inp) { return !parsePage1Schedule(inp.value).ok; }).length;
+  }
+  function updatePage1ErrorSummary() {
+    const box = $('#page1-error');
+    if (!box) return;
+    const bad = page1InvalidCount();
+    if (bad) { box.hidden = false; box.textContent = '共有 ' + bad + ' 处输入有误，请修正后再保存或预填。'; }
+    else { box.hidden = true; box.textContent = ''; }
+  }
+  function renderPage1Rows() {
+    const tbody = $('#page1-rows');
+    if (!tbody || !page1Draft) return;
+    tbody.innerHTML = page1RowsHtml(page1Draft.rows);
+    page1Draft.rows.forEach(function (_, i) { updatePage1RowTotals(i); });
+    updatePage1ErrorSummary();
+  }
+  function updatePage1Field(input) {
+    if (!page1Draft) return;
+    const i = Number(input.dataset.row);
+    const col = input.dataset.col;
+    if (!Number.isInteger(i) || !page1Draft.rows[i] || (col !== 'sea' && col !== 'port')) return;
+    page1Draft.rows[i][col] = input.value;
+    const parsed = parsePage1Schedule(input.value);
+    const err = page1ErrorEl(i, col);
+    if (err) { err.textContent = parsed.ok ? '' : parsed.error; err.hidden = parsed.ok; }
+    input.classList.toggle('is-invalid', !parsed.ok);
+    if (parsed.ok) input.removeAttribute('aria-invalid'); else input.setAttribute('aria-invalid', 'true');
+    updatePage1RowTotals(i);
+    updatePage1ErrorSummary();
+  }
+  function page1ValidateDraft() {
+    let count = 0;
+    let first = null;
+    const rows = page1Draft.rows.map(function (base, i) {
+      const seaInput = page1Input(i, 'sea');
+      const portInput = page1Input(i, 'port');
+      const seaParsed = parsePage1Schedule(seaInput ? seaInput.value : '');
+      const portParsed = parsePage1Schedule(portInput ? portInput.value : '');
+      [['sea', seaParsed, seaInput], ['port', portParsed, portInput]].forEach(function (item) {
+        const col = item[0], parsed = item[1], input = item[2];
+        const err = page1ErrorEl(i, col);
+        if (!parsed.ok) {
+          count += 1;
+          if (input) { input.classList.add('is-invalid'); input.setAttribute('aria-invalid', 'true'); if (!first) first = input; }
+          if (err) { err.textContent = parsed.error; err.hidden = false; }
+        } else if (input) {
+          input.classList.remove('is-invalid'); input.removeAttribute('aria-invalid');
+          if (err) { err.textContent = ''; err.hidden = true; }
+        }
+      });
+      return { rank: base.rank, watchkeeping: !!base.watchkeeping, seaParsed: seaParsed, portParsed: portParsed };
+    });
+    return { ok: count === 0, count: count, first: first, rows: rows };
+  }
+  function page1FocusFirstError(v) {
+    const box = $('#page1-error');
+    if (box) { box.hidden = false; box.textContent = '共有 ' + v.count + ' 处输入有误，请修正后再保存或预填。'; }
+    if (v.first) {
+      try { v.first.focus({ preventScroll: true }); } catch (_) { v.first.focus(); }
+      if (v.first.scrollIntoView) v.first.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+  }
+  function page1CanonicalRows(validated) {
+    return validated.rows.map(function (r) {
+      return { rank: r.rank, watchkeeping: !!r.watchkeeping, sea: r.seaParsed.canonical, port: r.portParsed.canonical };
+    });
+  }
+  function openPage1Modal() {
+    if (!state.data) return;
+    const dlg = $('#page1-dialog');
+    if (!dlg) return;
+    page1Draft = { rows: currentPage1Rows() };
+    const seaRadio = $('input[name="page1-prefill-col"][value="sea"]');
+    if (seaRadio) seaRadio.checked = true;
+    renderPage1Rows();
+    const wrap = $('#page1-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
+    if (!dlg.open) dlg.showModal();
+  }
+  function savePage1Settings() {
+    if (!state.data || !page1Draft) return;
+    const v = page1ValidateDraft();
+    if (!v.ok) { page1FocusFirstError(v); return; }
+    state.data.page1 = page1CanonicalRows(v);
+    state.dirty = true;
+    state.exportedAt = null;
+    state.editVersion += 1;
+    invalidateAnalysis();
+    const dlg = $('#page1-dialog');
+    if (dlg && dlg.open) dlg.close();
+    renderAll();
+    scheduleAnalyze(30);
+    showToast('PAGE 1 排班已保存；未修改任何人员的 V/X 与备注。', 'ok', 3800);
+  }
+  function resetPage1Draft() {
+    page1Draft = { rows: defaultPage1() };
+    renderPage1Rows();
+    const wrap = $('#page1-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
+    showToast('已将 PAGE 1 草稿恢复为默认排班；点击“保存设置”后生效。', '', 3600);
+  }
+  function crewHasAnyMarks(c) { return (c.marks || []).some(function (row) { return /[VX]/.test(String(row || '')); }); }
+  function crewHasAnyRemarks(c) { return Object.keys(c.remarks || {}).some(function (k) { return String(c.remarks[k] || '').trim(); }); }
+  function crewUnmatchedLabel(c) { return (c.name || '未命名') + '（' + (c.rank || '—') + '）'; }
+  function prefillFromPage1(scope) {
+    if (!state.data || !page1Draft) return;
+    const v = page1ValidateDraft();
+    if (!v.ok) { page1FocusFirstError(v); return; }
+    const colInput = $('input[name="page1-prefill-col"]:checked');
+    const col = (colInput && colInput.value === 'port') ? 'port' : 'sea';
+    const colLabel = col === 'port' ? '在港（In Port）' : '海上（At Sea）';
+    let targets = [];
+    if (scope === 'current') {
+      const c = crew();
+      if (!c) { showToast('当前没有可预填的人员。', 'error', 3200); return; }
+      targets = [c];
+    } else {
+      targets = state.data.crew.slice();
+    }
+    const rowByRank = {};
+    v.rows.forEach(function (r) { rowByRank[normalizePage1Rank(r.rank)] = r; });
+    const matched = [];
+    const unmatched = [];
+    let viaAb = false;
+    targets.forEach(function (c) {
+      const key = normalizePage1Rank(c.rank);
+      const alias = PAGE1_RANK_ALIASES[key] || key;
+      let hit = rowByRank[alias] || null;
+      let isAb = false;
+      if (!hit && key === 'AB' && rowByRank['AB1']) { hit = rowByRank['AB1']; isAb = true; }
+      if (!hit) { unmatched.push(c); return; }
+      if (isAb) viaAb = true;
+      matched.push({ crew: c, row: hit });
+    });
+    if (!matched.length) {
+      const names = unmatched.map(crewUnmatchedLabel).join('、');
+      showToast('未匹配到任何 PAGE 1 职位，未修改数据。' + (names ? '未匹配：' + names : ''), 'error', 6000);
+      return;
+    }
+    const needConfirm = matched.some(function (m) { return crewHasAnyMarks(m.crew) || crewHasAnyRemarks(m.crew); });
+    if (needConfirm) {
+      const message = '即将按“' + colLabel + '”PAGE 1 排班覆盖 ' + matched.length + ' 名人员的整月 V/X（其中有人已有 V/X 或备注；备注会保留，姓名、职位、工作表不变）。\n\n原有 V/X（含 X 加班）将被替换：工作时段填 V，其余时段为空白休息。\n\n是否继续？';
+      if (!window.confirm(message)) return;
+    }
+    const dim = daysInMonth();
+    matched.forEach(function (m) {
+      const parsed = col === 'port' ? m.row.portParsed : m.row.seaParsed;
+      const slots = parsed.slots;
+      m.crew.marks = Array.from({ length: dim }, function () {
+        let row = '';
+        for (let s = 0; s < 48; s += 1) row += slots.has(s) ? 'V' : '0';
+        return row;
+      });
+    });
+    state.data.page1 = page1CanonicalRows(v);
+    state.dirty = true;
+    state.exportedAt = null;
+    state.editVersion += 1;
+    invalidateAnalysis();
+    const dlg = $('#page1-dialog');
+    if (dlg && dlg.open) dlg.close();
+    renderAll();
+    scheduleAnalyze(30);
+    const unmatchedNote = unmatched.length ? '；未匹配已跳过：' + unmatched.map(crewUnmatchedLabel).join('、') : '';
+    const abNote = viaAb ? '；通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。' : '';
+    showToast('已按' + colLabel + '排班预填 ' + matched.length + ' 名人员的整月 V/X，并保存 PAGE 1 设置' + unmatchedNote + abNote + '。', (unmatched.length || viaAb) ? '' : 'ok', (unmatched.length || viaAb) ? 9500 : 4600);
+  }
+
   /* ------------------------------ rules modal ------------------------------ */
   function buildRulesHtml() {
-    const L = (boot && boot.limits) || {};
-    const rows = [
-      { letter: 'A', title: '24 小时休息下限', text: `任意连续 24 小时窗口内，休息时间不少于 ${L.rest24} 小时。休息 = 空白格，V/X 均计为工作；该窗口内工作也不得超过 14 小时（规则 C 为同一窗口的互补表述）。` },
-      { letter: 'B', title: '7 天休息下限', text: `任意连续 7 天（168 小时）窗口内，休息时间不少于 ${L.rest7d} 小时。` },
-      { letter: 'C', title: '24 小时工作上限', text: `任意连续 24 小时窗口内，工作时间不超过 ${L.work24} 小时；其中 V 为正常工时、X 为加班工时，均计入工作。` },
-      { letter: 'D', title: '7 天工作上限', text: `任意连续 7 天窗口内，工作时间不超过 ${L.work7d} 小时。` },
-      { letter: 'E', title: '休息分段与连续工作', text: `① 相邻休息段之间的连续工作（含 V/X 连续段）不得超过 ${L.workStretch} 小时。② 任意连续 24 小时窗口内，至少 10 小时休息应由最长两段组成，且最长一段不少于 ${L.longRest} 小时；更短的零散休息不改变结论。` }
-    ];
-    const list = rows.map((r) => `<div class="rulebook-item">
-      <div class="rulebook-letter">${r.letter}</div>
-      <div class="rulebook-text"><h4>${esc(r.title)}</h4><p>${esc(r.text)}</p></div>
-    </div>`).join('');
-    return `<p class="rulebook-intro">检查只依据每格填写的 V / X 与空白：V、X 都算工作，空白算休息。所有人员按整月 1 日至月末填写，24 小时与 7 天窗口均按 30 分钟滑动；红色行表示违规规则的起始日期，点击下方“违规原因”卡片可跳到对应人员与行。</p>
-      <div class="rulebook-list">${list}</div>
-      <div class="rulebook-section">
-        <h4>判定口径</h4>
-        <ul>
-          <li><strong>仅看 V/X：</strong>不读取 PAGE 1 排班与节假日，PAGE 1 不参与自动检查。船名、IMO、船旗会同步写入 PAGE 1 与各人员表头，其余 PAGE 1 内容与 PAGE 3 由人工在 Excel 中填写。</li>
-          <li><strong>整月与滑动窗口：</strong>每人按整月 1 日至月末填写，空白日期也按休息参与检查；24 小时窗口以每 30 分钟为起点连续滑动，7 天窗口同理；跨月不检查。月末最后几天使用向前覆盖的最近 7 天窗口。</li>
-          <li><strong>违规日期：</strong>A–D 记为最差窗口的起始日；E 的连续工作超时记为超时工作开始日；E 的休息分段记为最差窗口的起始日；同一行可同时触发多条规则。</li>
-          <li><strong>E 的分段口径：</strong>按与窗口相交的连续休息段长度，取最长两段合计判断（合计 ≥10h 且最长一段 ≥6h）；并非按所有零散休息段严格计数。若需按全部休息段严格计数，请先与管理人员确认后调整。</li>
-          <li><strong>导出与格式：</strong>保留原模板版式、公式和条件格式；界面中的红色警示与原因不写入 Excel，请以人工审核与界面检查结果为准。</li>
-          <li><strong>人员与页签：</strong>每人单独一张工作表，按名单顺序；PAGE 1 第一张、PAGE 3 最后一张；文件名为 OM35_工时检查_年-月_船名.xlsx。</li>
-        </ul>
-      </div>
-      <p class="rulebook-foot">提示：本程序仅对填写的 V/X 做工时与休息合规检查，不替代公司 SMS、船旗国主管机关或港口国监督的正式审核；规则口径以公司规定为准。</p>`;
+    const rules = (boot && boot.rules) || {};
+    const rest24 = ruleLimit('rest24');
+    const rest7d = ruleLimit('rest7d');
+    const longRest = ruleLimit('longRest');
+    const gapRest = ruleLimit('gapRest');
+    const explain = {
+      R1: '任意连续 24 小时窗口内，休息时间合计不得少于 ' + rest24 + ' 小时。窗口每 30 分钟滑动一次，仅在本月内滑动，不跨月。',
+      R2: '任意连续 7 天（168 小时）窗口内，休息时间合计不得少于 ' + rest7d + ' 小时。仅检查完全落在本月内的 168 小时窗口；不足 7 天的月末剩余时段不单独成窗，也不向前覆盖或跨月拼窗。',
+      R4: '任意连续 24 小时窗口内，必须至少有一段与其相交的完整连续休息段，且该完整休息段的长度不得少于 ' + longRest + ' 小时。完整连续休息段按整月内极大连续空白时段计算，不因窗口两端或 24 小时边界裁剪；休息段只要与窗口有交集，就以整段完整长度参与 R4 比较。仅检查完全落在本月内的 24 小时窗口。',
+      R5: '整月中相邻两段完整休息段之间的工作间隔不得超过 ' + gapRest + ' 小时。仅统计整月内被两段完整休息段夹住的工作间隔；月首、月末边界单独工作段不按 R5 检查，也不与月外拼接。不足两段完整休息段时无间隔可查，不触发 R5。'
+    };
+    const titles = { R1: '24小时休息不足', R2: '7天休息不足', R4: '24小时内没有连续 ' + longRest + ' 小时休息', R5: '相邻休息段间隔超过 ' + gapRest + ' 小时' };
+    const allowed = ['R1', 'R2', 'R4', 'R5'];
+    const fromBoot = Object.keys(rules).filter(function (code) { return allowed.indexOf(code) >= 0; }).sort();
+    const codes = fromBoot.length ? fromBoot : allowed;
+    const rows = codes.map(function (code) {
+      return { letter: code, title: (rules[code] && rules[code].title) || titles[code] || code, text: explain[code] || (rules[code] && rules[code].short) || '' };
+    });
+    const list = rows.map(function (r) {
+      return '<div class="rulebook-item">' +
+        '<div class="rulebook-letter">' + r.letter + '</div>' +
+        '<div class="rulebook-text"><h4>' + esc(r.title) + '</h4><p>' + esc(r.text) + '</p></div>' +
+      '</div>';
+    }).join('');
+    const label = esc(rulesLabel());
+    return '<p class="rulebook-intro">检查只依据每格填写的 V / X 与空白：V、X 都计为工作，空白计为休息（含 30 分钟及更短的零散休息）。每人按所选月份 1 日至月末整月参与检查；24 小时与 7 天窗口均按 30 分钟滑动，仅在本月内滑动，不跨月。红色行标出违规的“锚点日”：R1、R2、R4 为最差窗口的开始日，R5 为工作间隔（相邻完整休息段之间）的开始日；同一行可同时触发多条规则。</p>' +
+      '<p class="rulebook-intro"><strong>PAGE 1</strong> 是软件内可编辑的排班模板（按职位，海上 / 在港分别设置），仅作为预填个人 V/X 的来源，不直接参与判定；判定始终基于每个人最终的 V/X 与空白。</p>' +
+      '<div class="rulebook-list">' + list + '</div>' +
+      '<div class="rulebook-section">' +
+        '<h4>判定口径</h4>' +
+        '<ul>' +
+          '<li><strong>仅看最终 V/X 与空白：</strong>判定始终以每位人员最终的 V/X 与空白为准。PAGE 1 是软件内可编辑的排班模板（按职位、海上 / 在港设置），仅作为“预填当前人员 / 预填全部人员”的来源，不直接参与规则判定；保存 PAGE 1 设置不会修改任何 V/X。导出 Excel 时会包含当前编辑后的 PAGE 1 排班与合计。</li>' +
+          '<li><strong>空白与整月：</strong>空白格 = 休息；V/X 格 = 工作（X 同时计为加班）。只检查所选月份已录入的整月时段，不补算月外数据；空白月份全部为休息，不会产生违规。</li>' +
+          '<li><strong>完整休息段与窗口：</strong>完整休息段为整月内极大的连续空白时段（含 30 分钟短休），以整月为界、不裁剪。R1/R2 统计窗口内被裁剪后的休息小时合计；R4 只看与 24 小时窗口有交集的完整连续休息段，至少一段的完整长度 ≥ ' + esc(longRest) + 'h（不因窗口边界裁剪）；R5 只看整月内相邻两段完整休息段之间的工作间隔（≤ ' + esc(gapRest) + 'h），月首、月末边界单独工作段不参与。</li>' +
+          '<li><strong>人员与 WatchKeeper：</strong>所有在册人员（无论 WatchKeeper 为 Y 或 N）均按同一套规则检查；WatchKeeper 仅用于界面显示并写入 Excel 表头，不参与任何规则或统计判定。</li>' +
+          '<li><strong>无独立工时上限：</strong>本程序不设独立的日/周总工时上限；总工作、加班 X、总休息只作信息统计。' + label + ' 均为休息与休息间隔规则，不是对总工时的独立限制。</li>' +
+          '<li><strong>法规与公司标准：</strong>上述限值来自公司提供的内部检查口径，参考 MLC 2006 规则 2.3（A2.3）与 STCW 公约 A-VIII/1 的休息要求；船旗国规定、集体协议（CBA）或公司 SMS 可能另有更严或不同的要求。本程序不会自动切换标准，结果仅为内部辅助检查，不构成法律意见或正式合规认定。</li>' +
+          '<li><strong>导出与格式：</strong>保留原模板版式、公式、条件格式与保护；界面中的红色警示与原因不写入 Excel。原模板自带公式可能与本界面 ' + label + ' 的完整休息段 / 滚动窗口口径不同，请以人工审核与界面检查结果为准。</li>' +
+          '<li><strong>人员与页签：</strong>每人单独一张工作表，按名单顺序；PAGE 1 第一张、PAGE 3 最后一张；文件名为 OM35_工时检查_年-月_船名.xlsx。</li>' +
+        '</ul>' +
+      '</div>' +
+      '<p class="rulebook-foot">提示：本程序仅对填写的 V/X 做自动排查，不替代公司 SMS、船旗国主管机关或港口国监督的正式审核；如对规则口径、船旗/CBA 要求有疑问，请先与管理人员确认。</p>';
   }
+
   function openRules() {
     const body = $('#rules-body');
     if (body) body.innerHTML = buildRulesHtml();
+    const title = $('#rules-title');
+    if (title) title.textContent = '规则 ' + rulesLabel() + ' 说明';
+    const btn = $('#btn-rules');
+    if (btn) btn.textContent = '规则 ' + rulesLabel() + ' 说明';
     const dlg = $('#rules-dialog');
     if (!dlg.open) dlg.showModal();
   }
@@ -860,10 +1358,17 @@
   }
   async function handleExport() {
     if (state.exporting || !state.data) return;
+    if (state.analyzing || state.analysisError || !isAnalysisFresh()) {
+      const why = state.analysisError
+        ? '检查失败，请修正数据或重试后再导出。'
+        : '正在检查最新修改，请等待检查完成后再导出。';
+      showToast(why, 'error', 3600);
+      syncExportButton();
+      return;
+    }
     const versionAtStart = state.editVersion;
     const btn = $('#btn-export');
     state.exporting = true;
-    btn.disabled = true;
     btn.classList.add('is-busy');
     $('#export-label').textContent = '正在生成…';
     updateStatus();
@@ -885,7 +1390,8 @@
         state.dirty = false;
         state.exportedAt = new Date();
       }
-      const total = state.analysis ? state.analysis.totalViolations : null;
+      const currentAnalysis = freshAnalysis();
+      const total = currentAnalysis ? currentAnalysis.totalViolations : null;
       let msg = '已导出：' + filename;
       if (total) msg += '（当前仍有 ' + total + ' 项违规，文件按现有数据生成）';
       if (state.editVersion !== versionAtStart) msg += '；导出期间又有修改，请重新导出。';
@@ -898,7 +1404,6 @@
       showToast('导出失败：' + msg, 'error', 5600);
     } finally {
       state.exporting = false;
-      btn.disabled = false;
       btn.classList.remove('is-busy');
       $('#export-label').textContent = '导出 Excel';
       updateStatus();
@@ -930,16 +1435,21 @@
     td.classList.toggle('v', brush === 'V');
     td.classList.toggle('x', brush === 'X');
     td.textContent = brush === 'V' ? 'V' : brush === 'X' ? 'X' : '';
+    td.setAttribute('aria-label', cellAriaLabel(day, slot, brush));
     touch();
     scheduleAnalyze();
   }
   function onGridPointerDown(e) {
     const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
     if (!td) return;
+    // Touch taps are committed on click so a swipe can scroll the grid
+    // without painting the first cell under the finger.
+    if (e.pointerType === 'touch') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     painting = true;
     lastCell = null;
+    focusGridCell(td, false);
     const grid = $('#grid-scroll');
     if (grid) grid.classList.add('is-painting');
     paintCell(td);
@@ -952,12 +1462,83 @@
   }
   function onGridPointerUp() { finishPaint(); }
 
+  /* Keyboard entry: Tab/arrows move the active cell; V/X/0 paint it and move on. */
+  function gridCellAt(day, slot) {
+    const dim = daysInMonth();
+    if (!Number.isInteger(day) || !Number.isInteger(slot) || day < 1 || day > dim || slot < 0 || slot > 47) return null;
+    return document.querySelector('#schedule-grid td.cell[data-day="' + day + '"][data-slot="' + slot + '"]');
+  }
+  function revealGridCell(td) {
+    const grid = $('#grid-scroll');
+    if (!grid) return;
+    const cr = td.getBoundingClientRect();
+    const gr = grid.getBoundingClientRect();
+    const corner = grid.querySelector('.corner');
+    const dayHead = grid.querySelector('.day-head');
+    const topInset = corner ? Math.max(0, corner.getBoundingClientRect().bottom - gr.top) : 0;
+    const leftInset = dayHead ? Math.max(0, dayHead.getBoundingClientRect().right - gr.left) : 0;
+    const pad = 4;
+    if (cr.left < gr.left + leftInset + pad) grid.scrollLeft -= (gr.left + leftInset + pad - cr.left);
+    else if (cr.right > gr.right - pad) grid.scrollLeft += (cr.right - (gr.right - pad));
+    if (cr.top < gr.top + topInset + pad) grid.scrollTop -= (gr.top + topInset + pad - cr.top);
+    else if (cr.bottom > gr.bottom - pad) grid.scrollTop += (cr.bottom - (gr.bottom - pad));
+  }
+  function focusGridCell(td, reveal) {
+    if (!td) return;
+    $$('#schedule-grid td.cell[tabindex="0"]').forEach((el) => { if (el !== td) el.setAttribute('tabindex', '-1'); });
+    td.setAttribute('tabindex', '0');
+    try { td.focus({ preventScroll: true }); } catch (_) { td.focus(); }
+    if (reveal) revealGridCell(td);
+  }
+  function adjacentCell(td, step) {
+    const day = Number(td.dataset.day);
+    const slot = Number(td.dataset.slot);
+    const next = (day - 1) * 48 + slot + step;
+    if (next < 0 || next >= daysInMonth() * 48) return null;
+    return gridCellAt(Math.floor(next / 48) + 1, next % 48);
+  }
+  function onGridKeyDown(e) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
+    if (!td || !$('#schedule-grid').contains(td)) return;
+    const k = e.key.toLowerCase();
+    const brushFor = { v: 'V', x: 'X', '0': '0', backspace: '0', delete: '0' };
+    if (Object.prototype.hasOwnProperty.call(brushFor, k)) {
+      e.preventDefault();
+      setBrush(brushFor[k]);
+      paintCell(td);
+      const next = adjacentCell(td, 1);
+      if (next) focusGridCell(next, true);
+      return;
+    }
+    if (k === 'tab') {
+      const next = adjacentCell(td, e.shiftKey ? -1 : 1);
+      if (!next) return;
+      e.preventDefault();
+      focusGridCell(next, true);
+      return;
+    }
+    if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'home' || k === 'end') {
+      const day = Number(td.dataset.day);
+      const slot = Number(td.dataset.slot);
+      let nd = day, ns = slot;
+      if (k === 'arrowleft') ns = Math.max(0, slot - 1);
+      else if (k === 'arrowright') ns = Math.min(47, slot + 1);
+      else if (k === 'arrowup') nd = Math.max(1, day - 1);
+      else if (k === 'arrowdown') nd = Math.min(daysInMonth(), day + 1);
+      else if (k === 'home') ns = 0;
+      else if (k === 'end') ns = 47;
+      e.preventDefault();
+      if (nd !== day || ns !== slot) focusGridCell(gridCellAt(nd, ns), true);
+    }
+  }
+
   /* ------------------------------ event wiring ------------------------------ */
   function bindEvents() {
     // ship fields
-    $('#ship-name').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.name = e.target.value; touch(); });
-    $('#ship-imo').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.imo = e.target.value; touch(); });
-    $('#ship-flag').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.flag = e.target.value; touch(); });
+    $('#ship-name').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.name = e.target.value; touch(); scheduleAnalyze(); });
+    $('#ship-imo').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.imo = e.target.value; touch(); scheduleAnalyze(); });
+    $('#ship-flag').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.flag = e.target.value; touch(); scheduleAnalyze(); });
     $('#year').addEventListener('change', onMonthChange);
     $('#month').addEventListener('change', onMonthChange);
 
@@ -966,6 +1547,7 @@
     $('#btn-clear').addEventListener('click', onClearHours);
     $('#btn-export').addEventListener('click', handleExport);
     $('#btn-rules').addEventListener('click', openRules);
+    $('#btn-page1').addEventListener('click', openPage1Modal);
 
     // roster / crew
     $('#roster-list').addEventListener('click', (e) => {
@@ -995,7 +1577,16 @@
     // reasons
     $('#reasons-filter-selected').addEventListener('click', () => setReasonsFilter('selected'));
     $('#reasons-filter-all').addEventListener('click', () => setReasonsFilter('all'));
+    const ruleSel = $('#reasons-rule-filter');
+    if (ruleSel) ruleSel.addEventListener('change', () => {
+      state.rulesFilter = ruleSel.value || 'all';
+      renderReasons();
+    });
     $('#reasons-body').addEventListener('click', (e) => {
+      if (e.target.closest('[data-retry-analysis]')) {
+        scheduleAnalyze(0);
+        return;
+      }
       const card = e.target.closest('.reason-card');
       if (card) {
         const idx = Number(card.dataset.crewIndex);
@@ -1021,13 +1612,18 @@
     // grid painting
     const gridScroll = $('#grid-scroll');
     gridScroll.addEventListener('pointerdown', onGridPointerDown);
+    gridScroll.addEventListener('keydown', onGridKeyDown);
+    gridScroll.addEventListener('click', (e) => {
+      const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
+      if (td) { focusGridCell(td, false); paintCell(td); }
+    });
     gridScroll.addEventListener('pointerover', onGridPointerOver);
     window.addEventListener('pointerup', onGridPointerUp, true);
     window.addEventListener('pointercancel', onGridPointerUp, true);
     window.addEventListener('blur', finishPaint);
 
     // dialogs: close buttons + backdrop
-    ['#crew-dialog', '#remarks-dialog', '#rules-dialog'].forEach((sel) => {
+    ['#crew-dialog', '#remarks-dialog', '#page1-dialog', '#rules-dialog'].forEach((sel) => {
       const dlg = $(sel);
       if (!dlg) return;
       dlg.addEventListener('click', (e) => {
@@ -1037,10 +1633,7 @@
 
     // crew form
     $('#crew-form').addEventListener('submit', submitCrewForm);
-    $('#crew-form').addEventListener('input', (e) => {
-      if (e.target && e.target.id !== 'f-sheet') clearCrewError();
-      else clearCrewError();
-    });
+    $('#crew-form').addEventListener('input', () => clearCrewError());
     $('#f-rank').addEventListener('input', updateSuggestedSheet);
     $('#f-name').addEventListener('input', updateSuggestedSheet);
     $('#f-sheet').addEventListener('input', () => { state.sheetTouched = true; });
@@ -1051,6 +1644,16 @@
     // remarks form
     $('#remarks-form').addEventListener('submit', submitRemarks);
     $('#remarks-clear-btn').addEventListener('click', clearRemarkInputs);
+
+    // PAGE 1 schedule template modal
+    $('#page1-form').addEventListener('submit', (e) => { e.preventDefault(); savePage1Settings(); });
+    $('#page1-reset').addEventListener('click', resetPage1Draft);
+    $('#page1-prefill-current').addEventListener('click', () => prefillFromPage1('current'));
+    $('#page1-prefill-all').addEventListener('click', () => prefillFromPage1('all'));
+    $('#page1-rows').addEventListener('input', (e) => {
+      const input = e.target && e.target.closest ? e.target.closest('input.p1-input') : null;
+      if (input) updatePage1Field(input);
+    });
 
     // keyboard shortcuts
     document.addEventListener('keydown', (e) => {
@@ -1065,7 +1668,7 @@
     });
 
     window.addEventListener('beforeunload', (e) => {
-      if (state.data && state.dirty) {
+      if (state.data && (state.dirty || state.exporting)) {
         e.preventDefault();
         e.returnValue = '';
         return '';
@@ -1091,9 +1694,16 @@
     fillYearOptions();
     fillMonthOptions();
     populateRankDatalist();
+    populateRuleFilter();
+    $('#btn-rules').textContent = '规则 ' + rulesLabel() + ' 说明';
+    $('#rules-title').textContent = '规则 ' + rulesLabel() + ' 说明';
+    $('#btn-sample').title = '重新载入内置示例（' + boot.sample.ship.name + ' / ' + boot.sample.year + '-' + PAD(boot.sample.month) + '）';
+    const foot = $('#reasons-foot');
+    if (foot) foot.innerHTML = rulesFootHtml();
     bindEvents();
 
     state.data = deepClone(boot.sample);
+    state.data.page1 = defaultPage1();
     state.data.crew.forEach((c) => {
       c.remarks = c.remarks || {};
       c.marks = Array.isArray(c.marks) ? c.marks : [];

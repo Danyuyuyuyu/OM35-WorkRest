@@ -14,7 +14,7 @@
         <div class="brand-mark" aria-hidden="true"><span class="mark-top">OM</span><span class="mark-num">35</span></div>
         <div class="brand-text">
           <h1>工时与休息检查</h1>
-          <p>Shipboard Work Hours &amp; Rest Periods · 离线填写与合规校验</p>
+          <p>Shipboard Work Hours &amp; Rest Periods · 离线填写与内置休息规则检查</p>
         </div>
       </div>
 
@@ -41,9 +41,10 @@
       </div>
 
       <div class="top-actions">
-        <button id="btn-sample" type="button" class="btn btn-ghost-light" title="重新载入原表示例（ASL HAIPHONG / 2026-11）">载入示例</button>
+        <button id="btn-sample" type="button" class="btn btn-ghost-light" title="重新载入内置示例数据">载入示例</button>
         <button id="btn-clear" type="button" class="btn btn-ghost-light" title="清空所有人 V/X，保留人员、船舶与备注">清空工时</button>
-        <button id="btn-export" type="button" class="btn btn-primary" title="按原模板格式导出 Excel；检查结果只在界面提示">
+        <button id="btn-page1" type="button" class="btn btn-ghost-light" title="编辑 PAGE 1 排班模板，或按职位把海上/在港排班预填为个人 V/X">PAGE 1 排班</button>
+        <button id="btn-export" type="button" class="btn btn-primary" disabled title="正在载入数据…">
           <span class="btn-icon" aria-hidden="true">↓</span><span id="export-label">导出 Excel</span>
         </button>
       </div>
@@ -53,13 +54,15 @@
       <div id="save-state" class="save-state"><span class="dot"></span><span class="save-text">正在载入…</span></div>
       <div class="summary-center">
         <div id="summary-pill" class="summary-pill"><span class="dot"></span><span>正在检查…</span></div>
-        <span class="summary-note">仅依据 V/X 与空白判定 · 红色行为违规发生日</span>
+        <span class="summary-note">仅依据 V/X 与空白判定 · 红行 = 违规锚点日</span>
       </div>
       <div class="summary-right">
         <span id="analysis-time" class="analysis-time">—</span>
-        <button id="btn-rules" type="button" class="link-btn">规则 A–E 说明</button>
+        <button id="btn-rules" type="button" class="link-btn">规则 R1、R2、R4、R5 说明</button>
       </div>
     </div>
+
+    <div class="local-note" role="note">离线本地版：数据仅保存在当前页面，刷新、关闭页面或误切月份都会丢失，请及时导出 Excel。切月、载入示例、清空工时时会先要求确认。</div>
 
     <main class="layout">
       <aside class="roster-panel card" aria-label="人员名单">
@@ -112,7 +115,7 @@
           </div>
           <div class="toolbar-hint">
             <span class="hint-key">点击</span>或<span class="hint-key">按住拖动</span>连续填格
-            <span class="hint-sep">·</span>快捷键 <kbd>V</kbd> <kbd>X</kbd> <kbd>0</kbd>
+            <span class="hint-sep">·</span>点格子后 <kbd>V</kbd> <kbd>X</kbd> <kbd>0</kbd> 逐格填并后移；<kbd>Tab</kbd> / 方向键移动
           </div>
         </div>
 
@@ -120,13 +123,13 @@
           <div class="grid-head">
             <div>
               <h3>24 小时工作 / 休息记录</h3>
-              <p>每格 30 分钟；从左到右 00:00 → 23:30。点击格子按当前画笔填写，按住拖动可连填。</p>
+              <p>每格 30 分钟，从左到右 00:00 → 23:30。空白 = 休息（含 30 分钟短休）；V/X 均计为工作，X 另计加班。点击/轻点填格，鼠标按住拖动可连填，触屏滑动滚表。</p>
             </div>
             <div class="grid-legend">
               <span><i class="cell-demo v"></i>V 工作</span>
               <span><i class="cell-demo x"></i>X 加班</span>
               <span><i class="cell-demo rest"></i>空白 休息</span>
-              <span><i class="row-demo"></i>红色行 = 违规</span>
+              <span title="R1、R2、R4：最差窗口的开始日；R5：相邻完整休息段之间工作间隔的开始日"><i class="row-demo"></i>红色行 = 违规锚点日</span>
             </div>
           </div>
           <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="工时表格，可滚动">
@@ -138,7 +141,7 @@
             </table>
           </div>
           <div class="grid-foot">
-            <span id="grid-foot-note">整月 1 日至月末均参与检查与导出；空白格 = 休息，V/X = 工作。</span>
+            <span id="grid-foot-note">仅检查所选月份整月 1 日至月末；空白格 = 休息（含 30 分钟短休），V/X 均计为工作。红行标出锚点日，详见规则说明。</span>
             <span class="grid-foot-hint">↕ 表内可上下滚动查看全部日期</span>
           </div>
         </div>
@@ -147,18 +150,23 @@
           <div class="reasons-head">
             <div class="reasons-title">
               <h3>违规原因</h3>
-              <p>每一条都给出规则、发生日期与具体窗口；点击可跳到对应人员与行。</p>
+              <p>每一条都给出规则、锚点日期与具体窗口；点击可跳到对应人员与行。</p>
             </div>
-            <div class="segmented" role="tablist" aria-label="原因筛选">
-              <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab">本页 <span id="reason-count-selected">0</span></button>
-              <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab">全部人员 <span id="reason-count-all">0</span></button>
+            <div class="reasons-tools">
+              <label class="rule-filter"><span>规则</span>
+                <select id="reasons-rule-filter" aria-label="按规则筛选违规原因"><option value="all">全部规则</option></select>
+              </label>
+              <div class="segmented" role="tablist" aria-label="原因筛选">
+                <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab">本页 <span id="reason-count-selected">0</span></button>
+                <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab">全部人员 <span id="reason-count-all">0</span></button>
+              </div>
             </div>
           </div>
           <div id="reasons-body" class="reasons-body">
-            <div class="empty-state"><div class="empty-icon">…</div><h4>正在检查</h4><p>稍候，正在按规则 A–E 检查当前数据。</p></div>
+            <div class="empty-state"><div class="empty-icon">…</div><h4>正在检查</h4><p>稍候，正在按内置规则 R1、R2、R4、R5 检查当前数据。</p></div>
           </div>
-          <div class="reasons-foot">
-            <strong>E 分段口径：</strong>任意连续 24h 内，至少 10h 休息可由不超过两段组成且其中一段 ≥6h；按最长两段连续休息合计判断，短休不改变结论；连续工作 &gt;14h 直接违规。
+          <div class="reasons-foot" id="reasons-foot">
+            <strong>口径提示：</strong>R1 任意 24h 休息 ≥10h；R2 任意 7 天休息 ≥77h；R4 任意 24h 窗口须有一段与其相交的完整连续休息段 ≥6h（不裁剪窗口两端）；R5 整月相邻完整休息段之间的工作间隔 ≤14h。窗口仅在本月内滑动、不跨月；空白 = 休息（含 30 分钟短休），V/X 均计工作；R4/R5 的完整连续休息段以整月为界、不裁剪。点击“规则 R1、R2、R4、R5 说明”查看完整口径与法规说明。
           </div>
         </div>
       </section>
@@ -166,7 +174,7 @@
 
     <footer class="app-foot">
       <span>OM 35 · 工时与休息检查程序（离线本地版）</span>
-      <span>仅依据 V/X 判定，不替代船岸管理审核；检查结果只在界面提示，导出文件保持原模板格式。</span>
+      <span>仅依据 V/X 自动排查内置规则，不替代船岸管理审核或正式合规认定；检查结果只在界面提示，导出文件保持原模板格式。</span>
     </footer>
   </div>
 
@@ -248,12 +256,62 @@
     </form>
   </dialog>
 
+  <dialog id="page1-dialog" class="modal modal-wide modal-page1">
+    <form id="page1-form" class="modal-form" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">PAGE 1 · 排班模板</p>
+          <h3 id="page1-title">PAGE 1 排班设置</h3>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body page1-body">
+        <p class="page1-intro"><strong>PAGE 1 是软件内的排班模板，只作为预填来源，不直接参与检查。</strong>按职位分别设置海上 / 在港的工作时段；判定始终以每位人员最终的 V/X 与空白为准，保存本设置不会修改任何 V/X。导出 Excel 时会写入当前编辑后的 PAGE 1 排班与合计。</p>
+        <p class="page1-format"><strong>输入格式：</strong>HHMM-HHMM（也支持 HH:MM-HH:MM 与 3–4 位数字）；多个时段用空格、逗号、分号、顿号或换行分隔；允许跨午夜（如 2200-0600）与 2400 结束（如 2000-2400）；分钟须为 00 或 30；留空 = 全天无工作（休息）；每个排班最多 12 段。</p>
+        <div class="page1-prefill" role="group" aria-labelledby="page1-prefill-title">
+          <div class="page1-prefill-head">
+            <strong id="page1-prefill-title">按 PAGE 1 预填个人 V/X</strong>
+            <span class="page1-prefill-col-label">选择采用的列（默认海上）：</span>
+            <label class="page1-radio"><input type="radio" name="page1-prefill-col" value="sea" checked> 海上（At Sea）</label>
+            <label class="page1-radio"><input type="radio" name="page1-prefill-col" value="port"> 在港（In Port）</label>
+          </div>
+          <p class="page1-prefill-note">预填会把每位匹配人员<strong>整月</strong>的 V/X 覆盖为所选排班：工作时段填 <b>V</b>，其余时段留空为休息；保留姓名、职位、工作表与备注。若目标已有 V/X 或备注，会先请你确认（备注保留、不会被修改）。</p>
+          <p class="page1-ab-note">通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。其他未匹配到 PAGE 1 的职位会跳过并提示。</p>
+        </div>
+        <div id="page1-error" class="form-error" hidden></div>
+        <div class="page1-table-wrap" id="page1-table-wrap">
+          <table class="page1-table" id="page1-table">
+            <thead>
+              <tr>
+                <th scope="col">职位 <em>Rank</em></th>
+                <th scope="col">值班</th>
+                <th scope="col">海上工作时间 <em>At Sea</em></th>
+                <th scope="col">在港工作时间 <em>In Port</em></th>
+                <th scope="col">合计 工 / 休 <em>h</em></th>
+              </tr>
+            </thead>
+            <tbody id="page1-rows"></tbody>
+          </table>
+        </div>
+        <p class="page1-foot-hint">合计按 30 分钟槽并集实时计算：工作小时 = 实际工作槽数 × 0.5，休息 = 24 − 工作；空白时段为休息。每格仅作预览，保存时会规范化输入。</p>
+      </div>
+      <footer class="modal-foot page1-foot">
+        <button type="button" id="page1-reset" class="btn btn-small btn-outline">恢复默认</button>
+        <span class="spacer"></span>
+        <button type="button" id="page1-prefill-current" class="btn btn-small btn-outline">预填当前人员</button>
+        <button type="button" id="page1-prefill-all" class="btn btn-small btn-outline">预填全部人员</button>
+        <button type="button" class="btn btn-outline" data-close>取消</button>
+        <button type="submit" id="page1-save" class="btn btn-primary">保存设置</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="rules-dialog" class="modal modal-wide">
     <div class="modal-form">
       <header class="modal-head">
         <div>
           <p class="eyebrow">RULEBOOK · 判定口径</p>
-          <h3>规则 A–E 说明</h3>
+          <h3 id="rules-title">规则 R1、R2、R4、R5 说明</h3>
         </div>
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>

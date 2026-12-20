@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
 
 from app.checker import ValidationError, check_all, load_sample, normalize_state  # noqa: E402
 from app.constants import LIMITS, RANKS, RULES  # noqa: E402
+from app.page1 import default_page1  # noqa: E402
 from app.workbook import WorkbookError, build_workbook, export_filename  # noqa: E402
 
 STATIC_DIR = ROOT / "app" / "static"
@@ -58,13 +59,14 @@ def build_bootstrap() -> dict:
         "ranks": RANKS,
         "rules": RULES,
         "limits": LIMITS,
-        "version": "1.0.0",
+        "page1": default_page1(),
+        "version": "2.1.0",
         "today": {"year": datetime.now().year, "month": datetime.now().month},
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OM35Checker/1.0"
+    server_version = "OM35Checker/2.1"
     protocol_version = "HTTP/1.1"
 
     # -- helpers ---------------------------------------------------------

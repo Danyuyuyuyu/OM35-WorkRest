@@ -1,4 +1,5 @@
 """HTTP API tests: exercise the local server the way the browser does."""
+import copy
 import io
 import json
 import threading
@@ -11,6 +12,7 @@ import openpyxl
 
 from app import server
 from app.checker import load_sample
+from app.page1 import default_page1
 
 
 class ServerApiTests(unittest.TestCase):
@@ -51,7 +53,10 @@ class ServerApiTests(unittest.TestCase):
     def test_health(self):
         with self.get("/api/health") as response:
             payload = json.loads(response.read())
+            server_header = response.headers.get("Server", "")
         self.assertEqual(payload, {"ok": True, "service": "om35-workrest"})
+        self.assertEqual(server.Handler.server_version, "OM35Checker/2.1")
+        self.assertTrue(server_header.startswith("OM35Checker/2.1"))
 
     def test_static_assets(self):
         with self.get("/") as response:
@@ -59,6 +64,7 @@ class ServerApiTests(unittest.TestCase):
             self.assertEqual(response.headers.get_content_type(), "text/html")
         self.assertIn("OM 35", html)
         self.assertIn("schedule-grid", html)
+        self.assertIn("空白 = 休息", html)
         with self.get("/style.css") as response:
             css = response.read().decode("utf-8")
         self.assertIn(".grid-scroll", css)
@@ -71,14 +77,25 @@ class ServerApiTests(unittest.TestCase):
     def test_bootstrap_returns_sample_and_catalog(self):
         with self.get("/api/bootstrap") as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["version"], "1.0.0")
-        self.assertEqual(payload["limits"]["rest24"], 10)
-        self.assertEqual(payload["limits"]["rest7d"], 77)
+        self.assertEqual(payload["version"], "2.1.0")
+        self.assertEqual(
+            payload["limits"],
+            {
+                "rest24": 10.0,
+                "rest7d": 77.0,
+                "longRest": 6.0,
+                "gapRest": 14.0,
+            },
+        )
+        self.assertEqual(payload["page1"], default_page1())
+        self.assertEqual(len(payload["page1"]), 20)
+        self.assertEqual(len(payload["sample"]["page1"]), 20)
         self.assertEqual(len(payload["sample"]["crew"]), 14)
         self.assertEqual(payload["sample"]["crew"][0]["sheet"], "MASTER")
         self.assertEqual(len(payload["ranks"]), 22)
-        self.assertEqual(set(payload["rules"]), {"A", "B", "C", "D", "E"})
-        self.assertIn("10h", payload["rules"]["A"]["short"])
+        self.assertEqual(set(payload["rules"]), {"R1", "R2", "R4", "R5"})
+        self.assertIn("10h", payload["rules"]["R1"]["short"])
+        self.assertIn("14h", payload["rules"]["R5"]["short"])
 
     def test_analyze_sample(self):
         state = load_sample()
@@ -87,10 +104,47 @@ class ServerApiTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         analysis = payload["analysis"]
         self.assertFalse(analysis["ok"])
-        self.assertEqual(analysis["totalViolations"], 4)
-        self.assertEqual(analysis["crewsWithViolations"], 3)
+        self.assertEqual(analysis["totalViolations"], 1)
+        self.assertEqual(analysis["crewsWithViolations"], 1)
+        self.assertEqual(len(analysis["crew"]), 14)
         self.assertEqual(analysis["daysInMonth"], 30)
-        self.assertTrue(all("rowRules" in crew for crew in analysis["crew"]))
+        expected_rules = {"R1", "R2", "R4", "R5"}
+        for crew in analysis["crew"]:
+            self.assertEqual(
+                set(crew["stats"]),
+                {
+                    "minRest24", "minRest7d", "minLongestRest24",
+                    "maxRestGap", "totals",
+                },
+            )
+            self.assertEqual(set(crew["stats"]["totals"]), {"work", "overtime", "rest"})
+            anchored = {}
+            for violation in crew["violations"]:
+                self.assertIn(violation["rule"], expected_rules)
+                anchored.setdefault(str(violation["day"]), set()).add(violation["rule"])
+            self.assertEqual(set(crew["rowRules"]), set(anchored))
+            for day, rules in crew["rowRules"].items():
+                self.assertEqual(set(rules), anchored[day])
+        jo = next(crew for crew in analysis["crew"] if crew["sheet"] == "JO")
+        self.assertEqual((jo["name"], jo["rank"], jo["ok"]), ("DENG ZHIGUO", "J/O", False))
+        self.assertEqual(jo["rowRules"], {"4": ["R4"]})
+        self.assertEqual(len(jo["violations"]), 1)
+        violation = jo["violations"][0]
+        self.assertEqual(
+            (violation["rule"], violation["kind"], violation["day"], violation["actual"],
+             violation["limit"], violation["window"]["start"], violation["window"]["end"]),
+            ("R4", "longestRest24", 4, 5.5, 6.0, "2026-11-04T16:00", "2026-11-05T16:00"),
+        )
+        self.assertEqual(
+            [(p["label"], p["hours"]) for p in violation["restPeriods"]],
+            [("11-04 20:30–11-05 02:00", 5.5), ("11-05 02:30–11-05 08:00", 5.5),
+             ("11-05 12:00–11-05 13:00", 1.0)],
+        )
+        self.assertEqual(jo["stats"], {
+            "minRest24": 10.5, "minRest7d": 104.0, "minLongestRest24": 5.5,
+            "maxRestGap": 4.5,
+            "totals": {"work": 250.5, "overtime": 68.5, "rest": 469.5},
+        })
 
     def test_analyze_clean_state(self):
         state = load_sample()
@@ -99,8 +153,49 @@ class ServerApiTests(unittest.TestCase):
             person["remarks"] = {}
         with self.post("/api/analyze", state) as response:
             payload = json.loads(response.read())
-        self.assertTrue(payload["analysis"]["ok"])
-        self.assertEqual(payload["analysis"]["totalViolations"], 0)
+        analysis = payload["analysis"]
+        self.assertTrue(analysis["ok"])
+        self.assertEqual(analysis["totalViolations"], 0)
+        self.assertEqual(analysis["crewsWithViolations"], 0)
+        for crew in analysis["crew"]:
+            self.assertTrue(crew["ok"])
+            self.assertEqual(crew["violations"], [])
+            self.assertEqual(crew["rowRules"], {})
+            self.assertEqual(
+                crew["stats"],
+                {
+                    "minRest24": 24.0,
+                    "minRest7d": 168.0,
+                    "minLongestRest24": 720.0,
+                    "maxRestGap": None,
+                    "totals": {"work": 0.0, "overtime": 0.0, "rest": 720.0},
+                },
+            )
+
+    def test_analyze_all_work_triggers_r1_r2_r4(self):
+        state = load_sample()
+        state["crew"] = [state["crew"][0]]
+        state["crew"][0]["marks"] = ["V" * 48 for _ in range(30)]
+        state["crew"][0]["remarks"] = {}
+        with self.post("/api/analyze", state) as response:
+            payload = json.loads(response.read())
+        self.assertTrue(payload["ok"])
+        analysis = payload["analysis"]
+        self.assertFalse(analysis["ok"])
+        self.assertEqual(analysis["totalViolations"], 84)
+        self.assertEqual(analysis["crewsWithViolations"], 1)
+        crew = analysis["crew"][0]
+        self.assertFalse(crew["ok"])
+        self.assertEqual(
+            {violation["rule"] for violation in crew["violations"]},
+            {"R1", "R2", "R4"},
+        )
+        self.assertEqual(set(crew["rowRules"]["1"]), {"R1", "R2", "R4"})
+        self.assertEqual(crew["stats"]["minRest24"], 0.0)
+        self.assertEqual(crew["stats"]["minRest7d"], 0.0)
+        self.assertEqual(crew["stats"]["minLongestRest24"], 0.0)
+        self.assertIsNone(crew["stats"]["maxRestGap"])
+        self.assertEqual(crew["stats"]["totals"]["work"], 720.0)
 
     def test_analyze_invalid_state_returns_chinese_error(self):
         state = load_sample()
@@ -110,10 +205,81 @@ class ServerApiTests(unittest.TestCase):
         self.assertFalse(body["ok"])
         self.assertIn("至少需要 1 名人员", body["error"])
 
+    def test_analyze_rejects_more_than_80_crew(self):
+        state = load_sample()
+        base = state["crew"][0]
+        state["crew"] = [
+            {**base, "sheet": f"P{i}", "marks": ["0" * 48] * 30, "remarks": {}}
+            for i in range(81)
+        ]
+        code, body = self.post_error("/api/analyze", state)
+        self.assertEqual(code, 400)
+        self.assertFalse(body["ok"])
+        self.assertIn("80", body["error"])
+
+    def test_analyze_rejects_duplicate_sheet_names(self):
+        state = load_sample()
+        state["crew"] = state["crew"][:2]
+        state["crew"][1]["sheet"] = " master "
+        code, body = self.post_error("/api/analyze", state)
+        self.assertEqual(code, 400)
+        self.assertFalse(body["ok"])
+        self.assertIn("工作表名重复", body["error"])
+
     def test_analyze_bad_json(self):
         code, body = self.post_error("/api/analyze", None, raw=b"{not-json")
         self.assertEqual(code, 400)
         self.assertIn("JSON", body["error"])
+
+    def test_page1_plan_is_carried_but_does_not_change_analysis(self):
+        state = load_sample()
+        with self.post("/api/analyze", state) as response:
+            baseline = json.loads(response.read())["analysis"]
+        planned = load_sample()
+        plan = copy.deepcopy(default_page1())
+        for row in plan:
+            row["sea"] = "0800-1200"
+            row["port"] = "1300-1700"
+        self.assertNotEqual(plan, default_page1())
+        planned["page1"] = plan
+        with self.post("/api/analyze", planned) as response:
+            payload = json.loads(response.read())
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["analysis"], baseline)
+        # Older payloads without page1 fall back to the 20-row default plan.
+        legacy = load_sample()
+        legacy.pop("page1")
+        with self.post("/api/analyze", legacy) as response:
+            legacy_payload = json.loads(response.read())
+        self.assertTrue(legacy_payload["ok"])
+        self.assertEqual(legacy_payload["analysis"], baseline)
+
+    def test_invalid_page1_is_rejected_by_analyze_and_export(self):
+        wrong_rank = default_page1()
+        wrong_rank[0]["rank"] = "AB"
+        missing_sea = default_page1()
+        del missing_sea[0]["sea"]
+        bad_time = default_page1()
+        bad_time[0]["sea"] = "0800-2500"
+        cases = [
+            ("not a list", {"rows": []}),
+            ("19 rows", default_page1()[:19]),
+            ("wrong rank", wrong_rank),
+            ("missing sea", missing_sea),
+            ("bad time", bad_time),
+        ]
+        for label, plan in cases:
+            with self.subTest(case=label):
+                state = load_sample()
+                state["page1"] = plan
+                code, body = self.post_error("/api/analyze", state)
+                self.assertEqual(code, 400)
+                self.assertFalse(body["ok"])
+                self.assertIn("PAGE 1", body["error"])
+                code, body = self.post_error("/api/export", state)
+                self.assertEqual(code, 400)
+                self.assertFalse(body["ok"])
+                self.assertIn("PAGE 1", body["error"])
 
     def test_export_sample_roundtrip(self):
         state = load_sample()
