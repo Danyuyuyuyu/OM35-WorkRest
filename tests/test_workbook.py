@@ -105,16 +105,18 @@ class SampleExportTests(unittest.TestCase):
         self.assertEqual(print_range(ws), "A1:BC53")
         self.assertEqual(title_rows(ws), "1:28")
 
-    def test_partial_crew_dates_are_aligned_to_day_rows(self):
+    def test_all_crews_fill_every_day_of_the_month(self):
         xing = self.wb["AB XING"]
         self.assertEqual(xing["A8"].value, 1)
         self.assertEqual(xing["A24"].value, 17)
-        self.assertIsNone(xing["A25"].value)
-        self.assertEqual(xing["BA5"].value, "17/11/2026")
+        self.assertEqual(xing["A25"].value, 18)
+        self.assertEqual(xing["A37"].value, 30)
+        self.assertIsNone(xing["A38"].value)
+        self.assertEqual(xing["BA5"].value, "30/11/2026")
 
         ding = self.wb["AB DING"]
-        self.assertIsNone(ding["A8"].value)
-        self.assertIsNone(ding["A23"].value)
+        self.assertEqual(ding["A8"].value, 1)
+        self.assertEqual(ding["A23"].value, 16)
         self.assertEqual(ding["A24"].value, 17)
         self.assertEqual(ding["A37"].value, 30)
         self.assertEqual(ding["BA5"].value, "30/11/2026")
@@ -127,7 +129,7 @@ class SampleExportTests(unittest.TestCase):
     def test_marks_roundtrip_and_rest_cells_are_blank(self):
         for person in self.state["crew"]:
             ws = self.wb[person["sheet"]]
-            for day in range(person["startDay"], person["endDay"] + 1):
+            for day in range(1, 31):
                 row = day + 7
                 expected = person["marks"][day - 1]
                 for offset, ch in enumerate(expected):
@@ -139,7 +141,7 @@ class SampleExportTests(unittest.TestCase):
             self.assertEqual(ws["A40"].value, "TOTAL")
 
     def test_ab_ding_partial_marks_are_not_lost(self):
-        # Regression: the 17th is the first service day for AB DING (row 24).
+        # Regression: AB DING's first work day is the 17th (row 24).
         person = next(c for c in self.state["crew"] if c["sheet"] == "AB DING")
         ws = self.wb["AB DING"]
         row = 24
@@ -155,51 +157,67 @@ class SampleExportTests(unittest.TestCase):
         ws = self.wb["MASTER"]
         self.assertEqual(
             ws["AY8"].value,
-            '=IF(COUNTBLANK(C8:AX8)=48,"",COUNTIF(C8:AX8,"X")/2)',
+            '=COUNTIF(C8:AX8,"X")/2',
         )
         self.assertEqual(
-            ws["AZ8"].value, '=IF(COUNTBLANK(C8:AX8)=48,"",COUNTBLANK(C8:AX8)/2)'
+            ws["AZ8"].value, '=COUNTBLANK(C8:AX8)/2'
         )
         self.assertEqual(
-            ws["BA8"].value, '=IF(COUNTBLANK(C8:AX8)=48,"",(48-COUNTBLANK(C8:AX8))/2)'
+            ws["BA8"].value, '=(48-COUNTBLANK(C8:AX8))/2'
         )
         # Day 1 uses rows 8..14; day 17 uses rows 24..30.
         self.assertEqual(
-            ws["BB8"].value, '=IF(COUNTBLANK(C8:AX8)=48,"",COUNTBLANK(C8:AX14)/2)'
+            ws["BB8"].value, '=COUNTBLANK(C8:AX14)/2'
         )
         self.assertEqual(
-            ws["BB24"].value, '=IF(COUNTBLANK(C24:AX24)=48,"",COUNTBLANK(C24:AX30)/2)'
+            ws["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
         )
-        # Day 25 would run past the 30-day month: use the last 7 days (25..31? no:
-        # 24..30) instead of including blank rows. Row 31 = day 24, row 37 = day 30.
+        # Day 25 would run past the 30-day month: use the last 7 days (rows
+        # 31..37 = days 24..30) instead of including blank rows.
         self.assertEqual(
-            ws["BB31"].value, '=IF(COUNTBLANK(C31:AX31)=48,"",COUNTBLANK(C31:AX37)/2)'
+            ws["BB31"].value, '=COUNTBLANK(C31:AX37)/2'
         )
         self.assertEqual(
-            ws["BB37"].value, '=IF(COUNTBLANK(C37:AX37)=48,"",COUNTBLANK(C31:AX37)/2)'
+            ws["BB37"].value, '=COUNTBLANK(C31:AX37)/2'
+        )
+        # Spare rows beyond the month still stay blank.
+        self.assertEqual(
+            ws["AY38"].value,
+            '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTIF(C38:AX38,"X")/2)',
+        )
+        self.assertEqual(
+            ws["AZ38"].value,
+            '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTBLANK(C38:AX38)/2)',
         )
         self.assertIsNone(ws["BB40"].value)
         self.assertEqual(ws["AY40"].value, "=SUM(AY8:AY39)")
         self.assertEqual(ws["AZ40"].value, "=SUM(AZ8:AZ39)")
         self.assertEqual(ws["BA40"].value, "=SUM(BA8:BA39)")
 
-    def test_partial_sheet_seven_day_windows_stay_inside_service(self):
-        xing = self.wb["AB XING"]  # service days 1..17
+    def test_seven_day_windows_use_the_full_month_for_every_crew(self):
+        xing = self.wb["AB XING"]
         self.assertEqual(
-            xing["BB19"].value, '=IF(COUNTBLANK(C19:AX19)=48,"",COUNTBLANK(C18:AX24)/2)'
+            xing["BB19"].value, '=COUNTBLANK(C19:AX25)/2'
         )
         self.assertEqual(
-            xing["BB24"].value, '=IF(COUNTBLANK(C24:AX24)=48,"",COUNTBLANK(C18:AX24)/2)'
+            xing["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
         )
-        ding = self.wb["AB DING"]  # service days 17..30
+        # AB XING days 18..30 have no V/X at all. With "blank = rest" they
+        # must still count as 24h rest, not display blank.
+        self.assertEqual(xing["A25"].value, 18)
+        self.assertEqual(xing["AY25"].value, '=COUNTIF(C25:AX25,"X")/2')
+        self.assertEqual(xing["AZ25"].value, '=COUNTBLANK(C25:AX25)/2')
+        self.assertEqual(xing["BA25"].value, '=(48-COUNTBLANK(C25:AX25))/2')
+        self.assertEqual(xing["BB25"].value, '=COUNTBLANK(C25:AX31)/2')
+        ding = self.wb["AB DING"]
         self.assertEqual(
-            ding["BB24"].value, '=IF(COUNTBLANK(C24:AX24)=48,"",COUNTBLANK(C24:AX30)/2)'
+            ding["BB24"].value, '=COUNTBLANK(C24:AX30)/2'
         )
         self.assertEqual(
-            ding["BB37"].value, '=IF(COUNTBLANK(C37:AX37)=48,"",COUNTBLANK(C31:AX37)/2)'
+            ding["BB37"].value, '=COUNTBLANK(C31:AX37)/2'
         )
-        self.assertIsNone(ding["A8"].value)
-        self.assertIsNone(ding["A23"].value)
+        self.assertEqual(ding["A8"].value, 1)
+        self.assertEqual(ding["A23"].value, 16)
 
     def test_conditional_formatting_is_the_three_original_rules(self):
         for name in ROOT_SHEETS[1:-1]:
@@ -249,16 +267,15 @@ class DynamicRosterTests(unittest.TestCase):
         first = copy.deepcopy(state["crew"][0])
         second = copy.deepcopy(state["crew"][1])
         first.update(sheet="ALPHA", rank="MASTER", name="ZHANG SAN", remarks={}, marks=blank_marks())
-        second.update(sheet="BETA", rank="CO", name="LI SI", startDay=17, endDay=30,
-                      remarks={}, marks=blank_marks())
+        second.update(sheet="BETA", rank="CO", name="LI SI", remarks={}, marks=blank_marks())
         state["crew"] = [first, second]
         _, wb = build(state)
         self.assertEqual(wb.sheetnames, ["PAGE 1", "ALPHA", "BETA", "PAGE 3"])
         alpha, beta = wb["ALPHA"], wb["BETA"]
         self.assertEqual(alpha["AM5"].value, "ZHANG SAN")
         self.assertEqual(beta["AM5"].value, "LI SI")
-        self.assertIsNone(beta["A8"].value)
-        self.assertEqual(beta["A24"].value, 17)
+        self.assertEqual(beta["A8"].value, 1)
+        self.assertEqual(beta["A37"].value, 30)
         self.assertEqual(beta["BA5"].value, "30/11/2026")
         self.assertEqual(len(beta.merged_cells.ranges), 65)
         self.assertEqual(len(list(beta.conditional_formatting)), 3)
@@ -276,18 +293,12 @@ class DynamicRosterTests(unittest.TestCase):
                 sheet=f"EXTRA {i + 1}",
                 rank="AB",
                 name=f"EXTRA CREW {i + 1}",
-                startDay=1,
-                endDay=30,
                 remarks={},
                 marks=blank_marks(),
             )
             person["marks"][0] = "V" * 16 + "0" * 32
             state["crew"].append(person)
         state["year"], state["month"] = 2026, 12
-        for person in state["crew"]:
-            # normalize_state will clamp checks for 31-day December; all crews
-            # still serve 1..30 so their 30-day marks are padded by normalizer.
-            pass
         _, wb = build(state)
         expected = ["PAGE 1"] + [c["sheet"] for c in state["crew"]] + ["PAGE 3"]
         self.assertEqual(wb.sheetnames, expected)
@@ -324,8 +335,6 @@ class EdgeCaseExportTests(unittest.TestCase):
                 "rank": "AB",
                 "name": "DEC SAILOR",
                 "watchkeeper": False,
-                "startDay": 1,
-                "endDay": 31,
                 "marks": ["0" * 48] * 30 + ["V" * 30 + "0" * 18],
                 "remarks": {"31": "new year eve"},
             }],
@@ -338,10 +347,10 @@ class EdgeCaseExportTests(unittest.TestCase):
         self.assertEqual(ws["BA5"].value, "31/12/2026")
         self.assertEqual(ws["BC38"].value, "new year eve")
         self.assertEqual(
-            ws["BB37"].value, '=IF(COUNTBLANK(C37:AX37)=48,"",COUNTBLANK(C32:AX38)/2)'
+            ws["BB37"].value, '=COUNTBLANK(C32:AX38)/2'
         )
         self.assertEqual(
-            ws["BB38"].value, '=IF(COUNTBLANK(C38:AX38)=48,"",COUNTBLANK(C32:AX38)/2)'
+            ws["BB38"].value, '=COUNTBLANK(C32:AX38)/2'
         )
         self.assertEqual(ws["C38"].value, "V")
         self.assertEqual(ws["AF38"].value, "V")  # 30 V slots: C..AF
@@ -356,8 +365,6 @@ class EdgeCaseExportTests(unittest.TestCase):
                 "sheet": "FEB CREW",
                 "rank": "OS",
                 "name": "FEB SAILOR",
-                "startDay": 1,
-                "endDay": 28,
                 "marks": ["V" * 16 + "0" * 32] * 28,
                 "remarks": {},
             }],
@@ -374,30 +381,28 @@ class EdgeCaseExportTests(unittest.TestCase):
         self.assertIn("0012345", wb["PAGE 1"]["X7"].value)
         self.assertIn("CHINA", wb["PAGE 1"]["AT7"].value)
 
-    def test_marks_outside_service_range_are_not_exported(self):
+    def test_day1_marks_and_remarks_are_exported_for_a_full_month(self):
         state = {
-            "ship": {"name": "PARTIAL", "imo": "9999999", "flag": "PANAMA"},
+            "ship": {"name": "FULL MONTH", "imo": "9999999", "flag": "PANAMA"},
             "year": 2026,
             "month": 11,
             "crew": [{
-                "sheet": "PARTIAL",
+                "sheet": "FULL MONTH",
                 "rank": "AB",
-                "name": "PART SAILOR",
-                "startDay": 17,
-                "endDay": 30,
+                "name": "DAY ONE SAILOR",
                 "marks": ["V" * 30 + "0" * 18] + ["0" * 48] * 29,
-                "remarks": {"1": "should not be exported", "17": "joined today"},
+                "remarks": {"1": "day one note", "30": "last day"},
             }],
         }
         _, wb = build(state)
-        ws = wb["PARTIAL"]
-        for row in range(8, 24):
-            self.assertIsNone(ws.cell(row, 1).value)
+        ws = wb["FULL MONTH"]
+        self.assertEqual(ws["A8"].value, 1)
+        self.assertEqual(ws["A37"].value, 30)
+        self.assertEqual(ws["C8"].value, "V")
+        self.assertEqual(ws["BC8"].value, "day one note")
+        self.assertEqual(ws["BC37"].value, "last day")
+        for row in (9, 24, 30, 37):
             self.assertTrue(all(ws.cell(row, c).value is None for c in range(3, 51)))
-            self.assertIsNone(ws.cell(row, 55).value)
-        self.assertEqual(ws["A24"].value, 17)
-        self.assertEqual(ws["BC24"].value, "joined today")
-        self.assertIsNone(ws["BC8"].value)
 
     def test_empty_ship_labels_stay_intact(self):
         state = {
@@ -406,7 +411,7 @@ class EdgeCaseExportTests(unittest.TestCase):
             "month": 11,
             "crew": [{
                 "sheet": "ONE", "rank": "AB", "name": "ONE SAILOR",
-                "startDay": 1, "endDay": 1, "marks": blank_marks(), "remarks": {},
+                "marks": blank_marks(), "remarks": {},
             }],
         }
         _, wb = build(state)

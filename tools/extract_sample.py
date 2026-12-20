@@ -57,41 +57,25 @@ def main() -> None:
         name = str(ws["AM5"].value or "").strip()
         wk_raw = str(ws["BC5"].value or "")
         watchkeeper = wk_raw.strip()[-1].upper() == "Y" if wk_raw.strip() else False
-        date_raw = str(ws["BA5"].value or "").strip()
-        date_day = int(date_raw.split("/")[0]) if date_raw else NDAYS
-
-        dates = {}
-        for row in range(8, 40):
-            v = ws.cell(row, 1).value
-            if isinstance(v, (int, float)) and float(v).is_integer():
-                dates[int(v)] = row
-        days = sorted(dates)
-        start_day = days[0]
-        end_day = min(days[-1], NDAYS)
-        service_days = [d for d in days if 1 <= d <= NDAYS]
-
         marks = []
         remarks = {}
         for d in range(1, NDAYS + 1):
             row = d + 7
-            if d in service_days:
-                chars = []
-                for col in range(3, 51):
-                    v = ws.cell(row, col).value
-                    if v is None or v == "":
-                        chars.append("0")
-                    elif str(v).strip().upper() == "V":
-                        chars.append("V")
-                    elif str(v).strip().upper() == "X":
-                        chars.append("X")
-                    else:
-                        raise SystemExit(f"unexpected value {v!r} at {sheet}!{ws.cell(row, col).coordinate}")
-                marks.append("".join(chars))
-                rem = ws.cell(row, 55).value
-                if rem is not None and str(rem).strip():
-                    remarks[str(d)] = str(rem)
-            else:
-                marks.append("0" * 48)
+            chars = []
+            for col in range(3, 51):
+                v = ws.cell(row, col).value
+                if v is None or v == "":
+                    chars.append("0")
+                elif str(v).strip().upper() == "V":
+                    chars.append("V")
+                elif str(v).strip().upper() == "X":
+                    chars.append("X")
+                else:
+                    raise SystemExit(f"unexpected value {v!r} at {sheet}!{ws.cell(row, col).coordinate}")
+            marks.append("".join(chars))
+            rem = ws.cell(row, 55).value
+            if rem is not None and str(rem).strip():
+                remarks[str(d)] = str(rem)
 
         crew.append(
             {
@@ -99,13 +83,8 @@ def main() -> None:
                 "rank": rank,
                 "name": name,
                 "watchkeeper": watchkeeper,
-                "startDay": start_day,
-                "endDay": end_day,
                 "marks": marks,
                 "remarks": remarks,
-                "_sourceDays": days,
-                "_dateCell": date_raw,
-                "_dateDay": date_day,
             }
         )
 
@@ -120,8 +99,8 @@ def main() -> None:
     for c in crew:
         print(
             f"  {c['sheet']!r:10} rank={c['rank']!r:7} name={c['name']!r:16} "
-            f"wk={'Y' if c['watchkeeper'] else 'N'} days={c['startDay']}-{c['endDay']} "
-            f"sourceDays={c['_sourceDays']} dateCell={c['_dateCell']!r}"
+            f"wk={'Y' if c['watchkeeper'] else 'N'} marks={len(c['marks'])} "
+            f"remarks={len(c['remarks'])}"
         )
 
 

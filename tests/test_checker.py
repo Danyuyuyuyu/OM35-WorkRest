@@ -10,7 +10,7 @@ from app.checker import ValidationError
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def marks_for(rows: dict[int, str], dim: int = 30) -> list[str]:
+def marks_for(rows: dict[int, str]) -> list[str]:
     """Build the 31-row marks list from {day: 48-char pattern}."""
     out = ["0" * 48 for _ in range(31)]
     for day, pattern in rows.items():
@@ -21,15 +21,13 @@ def marks_for(rows: dict[int, str], dim: int = 30) -> list[str]:
 
 
 def make_crew(sheet: str = "TEST", name: str = "TEST CREW", rank: str = "AB",
-              start: int = 1, end: int = 30, rows: dict[int, str] | None = None,
+              rows: dict[int, str] | None = None,
               remarks: dict[str, str] | None = None):
     return {
         "sheet": sheet,
         "rank": rank,
         "name": name,
         "watchkeeper": False,
-        "startDay": start,
-        "endDay": end,
         "marks": marks_for(rows or {}),
         "remarks": remarks or {},
     }
@@ -58,10 +56,14 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(sample["year"], 2026)
         self.assertEqual(sample["month"], 11)
         self.assertEqual(len(sample["crew"]), 14)
-        # The source workbook has a stray 31st row in 3O; it must be clamped
-        # to November's 30 days and never treated as a 31st day.
+        # Everyone is full-month; the old sign-on/off fields are gone.
+        for person in sample["crew"]:
+            self.assertNotIn("startDay", person)
+            self.assertNotIn("endDay", person)
+            self.assertEqual(len(person["marks"]), 31)
+        # The source workbook has a stray 31st row in 3O; it must never be
+        # treated as a 31st day in November's 30-day month.
         three_o = next(c for c in sample["crew"] if c["sheet"] == "3O")
-        self.assertEqual(three_o["endDay"], 30)
         self.assertEqual(len(three_o["marks"]), 31)
         self.assertEqual(three_o["marks"][30], "0" * 48)
 
@@ -88,9 +90,17 @@ class ValidationTests(unittest.TestCase):
         state = checker.normalize_state(make_state([make_crew("X" * 31)]))
         self.assertEqual(state["crew"][0]["sheet"], "X" * 31)
 
-    def test_start_after_end_rejected(self):
-        with self.assertRaises(ValidationError):
-            checker.normalize_state(make_state([make_crew(start=20, end=10)]))
+    def test_legacy_service_days_are_ignored(self):
+        # Old clients may still send startDay/endDay; they must be dropped and
+        # the whole month is checked (no partial-service concept).
+        crew = make_crew(rows={1: "V" * 30 + "0" * 18})
+        crew.update(startDay=20, endDay=10)
+        state = checker.normalize_state(make_state([crew]))
+        self.assertNotIn("startDay", state["crew"][0])
+        self.assertNotIn("endDay", state["crew"][0])
+        result = checker.check_all(make_state([crew]))
+        self.assertFalse(result["crew"][0]["ok"])
+        self.assertEqual(result["crew"][0]["rowRules"], {"1": ["A", "C", "E"]})
 
     def test_invalid_mark_rejected(self):
         with self.assertRaises(ValidationError) as ctx:
@@ -178,27 +188,36 @@ class SampleResultTests(unittest.TestCase):
 
 
 class RuleTests(unittest.TestCase):
+    @staticmethod
+    def day1_rows(pattern: str) -> dict[int, str]:
+        """Day-1 pattern with 00:00-00:30 work on day 2 to bound its last rest.
+
+        Without that boundary, the day-1 rest period at the end of the day
+        would merge into the rest of the remaining month and distort E's
+        full-length rest-span scoring.
+        """
+        return {1: pattern, 2: "V" + "0" * 47}
+
     def test_14h_work_with_10h_rest_exactly_passes(self):
-        # 00:00-14:00 work, 14:00-24:00 rest; one-day service so B/D skip.
+        # 00:00-14:00 work, 14:00-24:00 rest; remaining days are rest.
         pattern = "V" * 28 + "0" * 20
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        result = checker.check_all(make_state([make_crew(rows={1: pattern})]))
         crew = result["crew"][0]
         self.assertTrue(crew["ok"], crew["violations"])
         self.assertEqual(crew["stats"]["minRest24"], 10.0)
         self.assertEqual(crew["stats"]["maxWork24"], 14.0)
-        self.assertIsNone(crew["stats"]["minRest7d"])
-        self.assertIsNone(crew["stats"]["maxWork7d"])
+        self.assertEqual(crew["stats"]["minRest7d"], 154.0)
+        self.assertEqual(crew["stats"]["maxWork7d"], 14.0)
 
     def test_15h_work_with_9h_rest_flags_a_c_and_e(self):
-        # 00:00-15:00 continuous work; rest 9h; no 7-day window for 1-day service.
+        # 00:00-15:00 continuous work; rest 9h; the following days are rest.
         pattern = "V" * 30 + "0" * 18
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        result = checker.check_all(make_state([make_crew(rows={1: pattern})]))
         crew = result["crew"][0]
         self.assertFalse(crew["ok"])
         rules = [(v["rule"], v["kind"]) for v in crew["violations"]]
         self.assertIn(("A", "rest24"), rules)
         self.assertIn(("C", "work24"), rules)
-        self.assertIn(("E", "split"), rules)
         self.assertIn(("E", "stretch"), rules)
         self.assertEqual(crew["rowRules"], {"1": ["A", "C", "E"]})
         a = next(v for v in crew["violations"] if v["rule"] == "A")
@@ -210,7 +229,7 @@ class RuleTests(unittest.TestCase):
         # 7 x 12h work = 84h > 72h; rest 84h >= 77h; daily rest 12h.
         pattern = "0" * 16 + "V" * 24 + "0" * 8  # 08:00-20:00 work
         rows = {day: pattern for day in range(1, 8)}
-        result = checker.check_all(make_state([make_crew(start=1, end=7, rows=rows)]))
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         self.assertFalse(crew["ok"])
         self.assertEqual([(v["rule"], v["day"], v["actual"]) for v in crew["violations"]],
@@ -222,7 +241,7 @@ class RuleTests(unittest.TestCase):
         # 7 x 13h work = 91h; rest 77h exactly -> B passes, D fails.
         pattern = "V" * 26 + "0" * 22  # 00:00-13:00 work
         rows = {day: pattern for day in range(1, 8)}
-        result = checker.check_all(make_state([make_crew(start=1, end=7, rows=rows)]))
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         rules = sorted({v["rule"] for v in crew["violations"]})
         self.assertEqual(rules, ["D"])
@@ -233,10 +252,10 @@ class RuleTests(unittest.TestCase):
         # 7 x 14h work = 98h; rest 70h; each 24h has exactly 10h rest.
         pattern = "V" * 28 + "0" * 20  # 00:00-14:00 work
         rows = {day: pattern for day in range(1, 8)}
-        result = checker.check_all(make_state([make_crew(start=1, end=7, rows=rows)]))
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         self.assertEqual([(v["rule"], v["kind"], v["day"]) for v in crew["violations"]],
-                         [("B", "rest7d", 1), ("D", "work7d", 1)])
+                         [("B", "rest7d", 1), ("D", "work7d", 1), ("D", "work7d", 2)])
         self.assertEqual(crew["stats"]["minRest7d"], 70.0)
         self.assertEqual(crew["stats"]["maxWork7d"], 98.0)
 
@@ -246,7 +265,8 @@ class RuleTests(unittest.TestCase):
         # rest 17-18:30 (1.5h), work 18:30-20:30 (2h), rest 20:30-24 (3.5h).
         pattern = "V" * 12 + "0" * 12 + "V" * 10 + "0" * 3 + "V" * 4 + "0" * 7
         self.assertEqual(len(pattern), 48)
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        rows = self.day1_rows(pattern)
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         self.assertEqual([(v["rule"], v["kind"], v["day"]) for v in crew["violations"]],
                          [("E", "split", 1)])
@@ -260,7 +280,8 @@ class RuleTests(unittest.TestCase):
         # Rest 00-05, work 05-11 (6h), rest 11-16 (5h), work 16-22 (6h), rest 22-24 (2h).
         pattern = "0" * 10 + "V" * 12 + "0" * 10 + "V" * 12 + "0" * 4
         self.assertEqual(len(pattern), 48)
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        rows = self.day1_rows(pattern)
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         self.assertEqual([(v["rule"], v["kind"], v["day"]) for v in crew["violations"]],
                          [("E", "split", 1)])
@@ -270,55 +291,64 @@ class RuleTests(unittest.TestCase):
 
     def test_e_split_passes_with_two_rests_one_at_least_6h(self):
         # Rest 7h + 3h = 10h; work 8h and 6h; all limits met.
-        # Work 00-08, rest 08-15, work 15-21, rest 21-24.
+        # Work 00-08, rest 08-15, work 15-21, rest 21-24; day 2 starts with
+        # 00:00-00:30 work so the last rest is bounded at 3h.
         pattern = "V" * 16 + "0" * 14 + "V" * 12 + "0" * 6
         self.assertEqual(len(pattern), 48)
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        rows = self.day1_rows(pattern)
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
         self.assertTrue(crew["ok"], crew["violations"])
         self.assertEqual(crew["stats"]["minRest24"], 10.0)
         self.assertEqual(crew["stats"]["maxWork24"], 14.0)
 
-    def test_marks_outside_service_range_are_ignored(self):
-        # Day 1 is 15h of work, but this crew only serves days 17-30.
-        outside = "V" * 30 + "0" * 18
+    def test_every_day_of_month_is_checked_and_blank_days_are_rest(self):
+        # 8h of work on day 1; every other day is blank and must count as rest.
         result = checker.check_all(make_state([
-            make_crew(start=17, end=30, rows={1: outside, 17: "0" * 48})
+            make_crew(rows={1: "V" * 16 + "0" * 32})
         ]))
         crew = result["crew"][0]
         self.assertTrue(crew["ok"], crew["violations"])
-        self.assertEqual(crew["stats"]["totals"], {"work": 0.0, "overtime": 0.0, "rest": 336.0})
-        # The violation in the ignored day also must not appear in stats.
-        self.assertEqual(crew["stats"]["minRest24"], 24.0)
+        self.assertEqual(crew["stats"]["totals"], {"work": 8.0, "overtime": 0.0, "rest": 712.0})
+        self.assertEqual(crew["stats"]["minRest24"], 16.0)
+        self.assertEqual(crew["stats"]["maxWork24"], 8.0)
 
     def test_day_31_of_december_is_checked_and_anchored_on_day_31(self):
         pattern = "V" * 30 + "0" * 18  # 15h work, 9h rest on 31 Dec
         result = checker.check_all(make_state(
-            [make_crew(start=31, end=31, rows={31: pattern})], year=2026, month=12
+            [make_crew(rows={31: pattern})], year=2026, month=12
         ))
         crew = result["crew"][0]
         self.assertEqual(result["daysInMonth"], 31)
-        self.assertEqual(crew["rowRules"], {"31": ["A", "C", "E"]})
-        self.assertEqual(crew["violations"][0]["date"], "2026-12-31")
-        self.assertTrue(all(v["day"] == 31 for v in crew["violations"]))
-        self.assertEqual(crew["violations"][0]["window"]["label"], "12-31 00:00 → 01-01 00:00")
+        # Windows starting on 30 Dec also include part of the 31 Dec shift.
+        self.assertEqual(crew["rowRules"], {"30": ["A", "C"], "31": ["A", "C", "E"]})
+        self.assertTrue(all(v["day"] in (30, 31) for v in crew["violations"]))
+        c31 = [v for v in crew["violations"] if v["rule"] == "C" and v["day"] == 31]
+        self.assertEqual(len(c31), 1)
+        self.assertEqual(c31[0]["date"], "2026-12-31")
+        self.assertEqual(c31[0]["window"]["label"], "12-31 00:00 → 01-01 00:00")
 
-    def test_short_service_skips_seven_day_rules(self):
-        # 3 days of 12h work: 36h work, no 168h window, so B/D must be skipped.
-        pattern = "0" * 16 + "V" * 24 + "0" * 8
-        rows = {day: pattern for day in range(1, 4)}
-        result = checker.check_all(make_state([make_crew(start=1, end=3, rows=rows)]))
+    def test_month_length_controls_checking_and_export_rows(self):
+        # February 2026 has 28 days: a 15h-work violation on Feb 28 must be
+        # anchored on day 28, with no 29/30 rows leaking in.
+        pattern = "V" * 30 + "0" * 18
+        result = checker.check_all(make_state([make_crew(rows={28: pattern})], year=2026, month=2))
         crew = result["crew"][0]
-        self.assertTrue(crew["ok"], crew["violations"])
-        self.assertIsNone(crew["stats"]["minRest7d"])
-        self.assertIsNone(crew["stats"]["maxWork7d"])
+        self.assertEqual(result["daysInMonth"], 28)
+        self.assertEqual(crew["rowRules"], {"27": ["A", "C"], "28": ["A", "C", "E"]})
+        self.assertTrue(all(v["day"] in (27, 28) for v in crew["violations"]))
+        c28 = next(v for v in crew["violations"] if v["rule"] == "C" and v["day"] == 28)
+        self.assertEqual(c28["window"]["label"], "02-28 00:00 → 03-01 00:00")
 
     def test_stats_reflect_v_and_x_both_as_work(self):
-        # One day: 4h V, 4h X, 16h rest; total work 8h, overtime 4h, rest 16h.
+        # Every day: 4h V, 4h X, 16h rest; total work 240h, overtime 120h, rest 480h.
         pattern = "V" * 8 + "X" * 8 + "0" * 32
-        result = checker.check_all(make_state([make_crew(start=1, end=1, rows={1: pattern})]))
+        rows = {day: pattern for day in range(1, 31)}
+        result = checker.check_all(make_state([make_crew(rows=rows)]))
         crew = result["crew"][0]
-        self.assertEqual(crew["stats"]["totals"], {"work": 8.0, "overtime": 4.0, "rest": 16.0})
+        self.assertEqual(crew["stats"]["totals"], {"work": 240.0, "overtime": 120.0, "rest": 480.0})
+        self.assertEqual(crew["stats"]["minRest24"], 16.0)
+        self.assertEqual(crew["stats"]["maxWork24"], 8.0)
         self.assertTrue(crew["ok"])
 
     def test_invalid_state_raises_before_partial_results(self):
@@ -333,7 +363,7 @@ class RuleTests(unittest.TestCase):
         day1 = "0" + "V" * 30 + "0" * 17
         day2 = "V" + "0" * 47
         result = checker.check_all(make_state([
-            make_crew(start=1, end=2, rows={1: day1, 2: day2})
+            make_crew(rows={1: day1, 2: day2})
         ]))
         crew = result["crew"][0]
         self.assertIn("C", {v["rule"] for v in crew["violations"]})

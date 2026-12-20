@@ -214,7 +214,7 @@
         <span class="roster-avatar">${esc(rankAbbr(c.rank, c.sheet))}</span>
         <span class="roster-text">
           <span class="r-name">${esc(c.name)}</span>
-          <span class="r-sub">${esc(c.rank)} · ${PAD(c.startDay)}–${PAD(c.endDay)}${c.watchkeeper ? ' · 值班' : ''}</span>
+          <span class="r-sub">${esc(c.rank)}${c.watchkeeper ? ' · 值班' : ' · 不值班'}</span>
         </span>
         ${badge}
       </button>`;
@@ -232,7 +232,6 @@
     $('#crew-rank').textContent = c.rank;
     $('#crew-sheet').textContent = '工作表：' + String(c.sheet || '').trim();
     $('#crew-watch').textContent = 'WatchKeeper：' + (c.watchkeeper ? 'Y（值班）' : 'N（不值班）');
-    $('#crew-range').textContent = '在船日期：' + PAD(c.startDay) + '–' + PAD(c.endDay) + ' 日';
 
     const res = resultFor(state.selected);
     const chip = $('#crew-violation-chip');
@@ -312,17 +311,16 @@
     const dim = daysInMonth();
     let html = renderGridHead() + '<tbody>';
     for (let day = 1; day <= dim; day += 1) {
-      const active = day >= c.startDay && day <= c.endDay;
       const row = String((c.marks && c.marks[day - 1]) || '').padEnd(48, '0');
       let cells = '';
       for (let slot = 0; slot < 48; slot += 1) {
-        const ch = active ? (row[slot] || '0') : '0';
+        const ch = row[slot] || '0';
         let cls = 'cell ' + (slot % 2 === 0 ? 'slot-even' : 'slot-odd');
         if (ch === 'V') cls += ' v';
         else if (ch === 'X') cls += ' x';
         cells += `<td class="${cls}" data-day="${day}" data-slot="${slot}">${ch === 'V' ? 'V' : ch === 'X' ? 'X' : ''}</td>`;
       }
-      html += `<tr class="day-row${active ? '' : ' row-inactive'}" data-day="${day}">
+      html += `<tr class="day-row" data-day="${day}">
         <th class="day-head" scope="row"><div class="day-inner"><span class="dnum">${PAD(day)}</span><span class="dow">${weekdayOf(day)}</span><span class="dflag" aria-hidden="true"></span></div></th>${cells}</tr>`;
     }
     html += '</tbody>';
@@ -399,7 +397,7 @@
     }
     if (!state.analysis) {
       body.classList.remove('is-pending');
-      body.innerHTML = emptyState('loading', '正在检查', '正在按规则 A–E 检查所有在船日期与滚动窗口。');
+      body.innerHTML = emptyState('loading', '正在检查', '正在按规则 A–E 检查整月日期与滚动窗口。');
       return;
     }
     body.classList.toggle('is-pending', !!state.analyzing);
@@ -586,10 +584,6 @@
     state.data.year = newYear;
     state.data.month = newMonth;
     state.data.crew.forEach((c) => {
-      const start = Math.min(c.startDay, dim);
-      const end = Math.min(c.endDay, dim);
-      c.startDay = start;
-      c.endDay = Math.max(start, end);
       c.marks = Array.from({ length: dim }, () => '0'.repeat(48));
       const kept = {};
       Object.keys(c.remarks || {}).forEach((k) => {
@@ -655,13 +649,6 @@
       if (field) { field.classList.add('is-invalid'); field.focus(); if (field.select) { try { field.select(); } catch (_) { /* ignore */ } } }
     }
   }
-  function fillDaySelects(dim) {
-    const opts = [];
-    for (let d = 1; d <= dim; d += 1) opts.push(`<option value="${d}">${PAD(d)} 日</option>`);
-    const html = opts.join('');
-    $('#f-start').innerHTML = html;
-    $('#f-end').innerHTML = html;
-  }
   function updateSuggestedSheet() {
     if (state.sheetTouched) return;
     const rank = $('#f-rank').value;
@@ -673,8 +660,6 @@
     state.modalMode = mode === 'edit' ? 'edit' : 'add';
     state.editingIndex = state.modalMode === 'edit' ? state.selected : -1;
     state.sheetTouched = state.modalMode === 'edit';
-    const dim = daysInMonth();
-    fillDaySelects(dim);
     clearCrewError();
     const isAdd = state.modalMode === 'add';
     $('#crew-dialog-title').textContent = isAdd ? '添加人员' : '编辑人员';
@@ -685,8 +670,6 @@
       $('#f-name').value = '';
       $('#f-sheet').value = suggestSheet('AB', '', -1);
       $('#f-watch').value = '0';
-      $('#f-start').value = '1';
-      $('#f-end').value = String(dim);
       $('#crew-delete').disabled = false;
     } else {
       const c = crew();
@@ -695,8 +678,6 @@
       $('#f-name').value = c.name;
       $('#f-sheet').value = String(c.sheet || '').trim();
       $('#f-watch').value = c.watchkeeper ? '1' : '0';
-      $('#f-start').value = String(Math.min(c.startDay, dim));
-      $('#f-end').value = String(Math.min(c.endDay, dim));
       $('#crew-delete').disabled = state.data.crew.length <= 1;
     }
     const dlg = $('#crew-dialog');
@@ -708,13 +689,10 @@
       rank: $('#f-rank').value.trim(),
       name: $('#f-name').value.trim(),
       sheet: $('#f-sheet').value.trim(),
-      watchkeeper: $('#f-watch').value === '1',
-      startDay: Number($('#f-start').value),
-      endDay: Number($('#f-end').value)
+      watchkeeper: $('#f-watch').value === '1'
     };
   }
   function validateCrewForm(v, selfIndex) {
-    const dim = daysInMonth();
     if (!v.rank) return { field: '#f-rank', message: '请填写职位（Rank），例如 MASTER / AB / OS。' };
     if (v.rank.length > 24) return { field: '#f-rank', message: '职位不能超过 24 个字符。' };
     if (!v.name) return { field: '#f-name', message: '请填写姓名（Name）。' };
@@ -727,9 +705,6 @@
     if (['page 1', 'page 3'].indexOf(v.sheet.toLowerCase()) >= 0) return { field: '#f-sheet', message: '工作表名不能使用保留名称 PAGE 1 / PAGE 3。' };
     const dup = state.data.crew.some((c, i) => i !== selfIndex && String(c.sheet || '').trim().toLowerCase() === v.sheet.toLowerCase());
     if (dup) return { field: '#f-sheet', message: `工作表名「${v.sheet}」已存在，请更换；同一文件内每人的页签必须唯一。` };
-    if (!Number.isInteger(v.startDay) || v.startDay < 1 || v.startDay > dim) return { field: '#f-start', message: '上船日无效，请重新选择。' };
-    if (!Number.isInteger(v.endDay) || v.endDay < 1 || v.endDay > dim) return { field: '#f-end', message: '下船日无效，请重新选择。' };
-    if (v.startDay > v.endDay) return { field: '#f-start', message: '上船日不能晚于下船日。' };
     return null;
   }
   function submitCrewForm(e) {
@@ -741,7 +716,6 @@
     if (state.modalMode === 'add') {
       const c = {
         sheet: v.sheet, rank: v.rank, name: v.name, watchkeeper: v.watchkeeper,
-        startDay: v.startDay, endDay: v.endDay,
         marks: Array.from({ length: dim }, () => '0'.repeat(48)),
         remarks: {}
       };
@@ -756,21 +730,9 @@
       c.rank = v.rank;
       c.name = v.name;
       c.watchkeeper = v.watchkeeper;
-      c.startDay = v.startDay;
-      c.endDay = v.endDay;
-      const rows = [];
-      for (let d = 1; d <= dim; d += 1) {
-        const inRange = d >= c.startDay && d <= c.endDay;
-        const oldRow = String((c.marks && c.marks[d - 1]) || '');
-        rows.push(inRange && oldRow.length === 48 ? oldRow : '0'.repeat(48));
-      }
-      c.marks = rows;
-      const kept = {};
-      Object.keys(c.remarks || {}).forEach((k) => {
-        const d = Number(k);
-        if (d >= c.startDay && d <= c.endDay) kept[String(d)] = c.remarks[k];
-      });
-      c.remarks = kept;
+      while (c.marks.length < dim) c.marks.push('0'.repeat(48));
+      c.marks = c.marks.slice(0, dim);
+      c.remarks = c.remarks || {};
     }
     state.dirty = true;
     state.exportedAt = null;
@@ -814,14 +776,14 @@
     $('#remarks-eyebrow').textContent = 'REMARK · ' + String(c.sheet || '').trim();
     const dim = daysInMonth();
     const rows = [];
-    for (let d = c.startDay; d <= c.endDay && d <= dim; d += 1) {
+    for (let d = 1; d <= dim; d += 1) {
       const remark = (c.remarks && c.remarks[String(d)]) || '';
       rows.push(`<label class="remark-row">
         <span>${PAD(d)} ${weekdayOf(d)}</span>
         <input type="text" data-day="${d}" maxlength="500" value="${esc(remark)}" placeholder="航行 / 作业 / 港口备注（可选）" autocomplete="off">
       </label>`);
     }
-    $('#remarks-list').innerHTML = rows.join('') || '<div class="empty-state"><p>当前人员没有在船日期，无需填写备注。</p></div>';
+    $('#remarks-list').innerHTML = rows.join('');
     const dlg = $('#remarks-dialog');
     if (!dlg.open) dlg.showModal();
     window.setTimeout(() => { const first = $('#remarks-list input'); if (first) first.focus(); }, 40);
@@ -859,13 +821,13 @@
       <div class="rulebook-letter">${r.letter}</div>
       <div class="rulebook-text"><h4>${esc(r.title)}</h4><p>${esc(r.text)}</p></div>
     </div>`).join('');
-    return `<p class="rulebook-intro">检查只依据每格填写的 V / X 与空白：V、X 都算工作，空白算休息。24 小时与 7 天窗口均按 30 分钟滑动；红色行表示违规规则的起始日期，点击下方“违规原因”卡片可跳到对应人员与行。</p>
+    return `<p class="rulebook-intro">检查只依据每格填写的 V / X 与空白：V、X 都算工作，空白算休息。所有人员按整月 1 日至月末填写，24 小时与 7 天窗口均按 30 分钟滑动；红色行表示违规规则的起始日期，点击下方“违规原因”卡片可跳到对应人员与行。</p>
       <div class="rulebook-list">${list}</div>
       <div class="rulebook-section">
         <h4>判定口径</h4>
         <ul>
           <li><strong>仅看 V/X：</strong>不读取 PAGE 1 排班与节假日，PAGE 1 不参与自动检查。船名、IMO、船旗会同步写入 PAGE 1 与各人员表头，其余 PAGE 1 内容与 PAGE 3 由人工在 Excel 中填写。</li>
-          <li><strong>滑动窗口：</strong>24 小时窗口以每 30 分钟为起点连续滑动，7 天窗口同理；跨月不检查。在船不足 7 天时，B/D 不做 7 天判定，Excel 的 7 天休息列按实际在船天数合计。</li>
+          <li><strong>整月与滑动窗口：</strong>每人按整月 1 日至月末填写，空白日期也按休息参与检查；24 小时窗口以每 30 分钟为起点连续滑动，7 天窗口同理；跨月不检查。月末最后几天使用向前覆盖的最近 7 天窗口。</li>
           <li><strong>违规日期：</strong>A–D 记为最差窗口的起始日；E 的连续工作超时记为超时工作开始日；E 的休息分段记为最差窗口的起始日；同一行可同时触发多条规则。</li>
           <li><strong>E 的分段口径：</strong>按与窗口相交的连续休息段长度，取最长两段合计判断（合计 ≥10h 且最长一段 ≥6h）；并非按所有零散休息段严格计数。若需按全部休息段严格计数，请先与管理人员确认后调整。</li>
           <li><strong>导出与格式：</strong>保留原模板版式、公式和条件格式；界面中的红色警示与原因不写入 Excel，请以人工审核与界面检查结果为准。</li>
@@ -957,7 +919,7 @@
     if (!c) return;
     const day = Number(td.dataset.day);
     const slot = Number(td.dataset.slot);
-    if (!Number.isInteger(day) || !Number.isInteger(slot) || day < c.startDay || day > c.endDay) return;
+    if (!Number.isInteger(day) || !Number.isInteger(slot) || day < 1 || day > daysInMonth()) return;
     while (c.marks.length < daysInMonth()) c.marks.push('0'.repeat(48));
     let row = String(c.marks[day - 1] || '').padEnd(48, '0');
     const brush = state.brush;
@@ -975,7 +937,6 @@
     const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
     if (!td) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (td.closest('.row-inactive')) return;
     e.preventDefault();
     painting = true;
     lastCell = null;
@@ -987,7 +948,6 @@
     if (!painting) return;
     const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
     if (!td || td === lastCell) return;
-    if (td.closest('.row-inactive')) return;
     paintCell(td);
   }
   function onGridPointerUp() { finishPaint(); }

@@ -113,46 +113,47 @@ def _clear_old_content(ws) -> None:
     ws.cell(TOTAL_ROW, 54).value = None
 
 
-def _window_bounds(day: int, start: int, end: int) -> tuple[int, int]:
-    """7-day daytime rows used by BB for a given day (inclusive)."""
-    n = end - start + 1
-    if n < 7:
-        return ROW_FOR_DAY[start], ROW_FOR_DAY[end]
-    if day + 6 <= end:
+def _window_bounds(day: int, dim: int) -> tuple[int, int]:
+    """7-day day rows used by BB for a given day of a full month (inclusive)."""
+    if day + 6 <= dim:
         return ROW_FOR_DAY[day], ROW_FOR_DAY[day + 6]
-    # The forward window would leave the service period: use the trailing
-    # 7-day window ending on the last service day (fixes the original form's
-    # bug where days at the end of the month included blank rows).
-    return ROW_FOR_DAY[end - 6], ROW_FOR_DAY[end]
+    # The forward window would leave the month: use the trailing 7-day window
+    # ending on the last day (fixes the original form's bug where days at the
+    # end of the month included blank rows).
+    return ROW_FOR_DAY[dim - 6], ROW_FOR_DAY[dim]
 
 
-def _fill_formulas(ws, start: int, end: int) -> None:
+def _fill_formulas(ws, dim: int) -> None:
     for day in range(1, 33):
         row = ROW_FOR_DAY[day]
         own = f"COUNTBLANK(C{row}:AX{row})"
-        ws.cell(row, 51).value = f'=IF({own}=48,"",COUNTIF(C{row}:AX{row},"X")/2)'
-        ws.cell(row, 52).value = f'=IF({own}=48,"",COUNTBLANK(C{row}:AX{row})/2)'
-        ws.cell(row, 53).value = f'=IF({own}=48,"",(48-COUNTBLANK(C{row}:AX{row}))/2)'
-        if start <= day <= end:
-            first, last = _window_bounds(day, start, end)
-            ws.cell(row, 54).value = (
-                f'=IF({own}=48,"",COUNTBLANK(C{first}:AX{last})/2)'
-            )
+        if day <= dim:
+            # Every row inside the selected month is a real calendar day.
+            # A completely blank day means 24h rest ("blank = rest"), so the
+            # formulas must not hide it behind the template's =48 guard.
+            ws.cell(row, 51).value = f'=COUNTIF(C{row}:AX{row},"X")/2'
+            ws.cell(row, 52).value = f'=COUNTBLANK(C{row}:AX{row})/2'
+            ws.cell(row, 53).value = f'=(48-COUNTBLANK(C{row}:AX{row}))/2'
+            first, last = _window_bounds(day, dim)
+            ws.cell(row, 54).value = f'=COUNTBLANK(C{first}:AX{last})/2'
         else:
-            # Inactive rows are blank; this formula simply keeps the cell blank.
+            # Spare rows beyond the month stay blank.
+            ws.cell(row, 51).value = f'=IF({own}=48,"",COUNTIF(C{row}:AX{row},"X")/2)'
+            ws.cell(row, 52).value = f'=IF({own}=48,"",COUNTBLANK(C{row}:AX{row})/2)'
+            ws.cell(row, 53).value = (
+                f'=IF({own}=48,"",(48-COUNTBLANK(C{row}:AX{row}))/2)'
+            )
             ws.cell(row, 54).value = f'=IF({own}=48,"",COUNTBLANK(C{row}:AX{row})/2)'
 
 
 def _fill_sheet(ws, crew: dict[str, Any], state: dict[str, Any]) -> None:
     ship = state["ship"]
     dim = state["daysInMonth"]
-    start = int(crew["startDay"])
-    end = int(crew["endDay"])
     marks = crew["marks"]
     remarks = crew.get("remarks") or {}
 
     _clear_old_content(ws)
-    _fill_formulas(ws, start, end)
+    _fill_formulas(ws, dim)
 
     # Header (row 5).
     ws["A5"] = "M.V. "
@@ -167,12 +168,10 @@ def _fill_sheet(ws, crew: dict[str, Any], state: dict[str, Any]) -> None:
     ws["AL5"] = "Name:"
     ws["AM5"] = crew["name"]
     ws["AY5"] = "Date (Month / Year):"
-    ws["BA5"] = f"{min(end, dim):02d}/{state['month']:02d}/{state['year']}"
+    ws["BA5"] = f"{dim:02d}/{state['month']:02d}/{state['year']}"
     ws["BC5"] = "WatchKeeper       " + ("Y" if crew.get("watchkeeper") else "N")
 
     for day in range(1, dim + 1):
-        if not (start <= day <= end):
-            continue
         row = ROW_FOR_DAY[day]
         ws.cell(row, 1).value = day
         day_marks = marks[day - 1] if day - 1 < len(marks) else ""
@@ -210,8 +209,6 @@ def build_workbook(state: Any) -> bytes:
     """Return the finished .xlsx file as bytes for a (raw or normalized) state."""
     state = normalize_state(state)
     state = dict(state)
-    state["daysInMonth"] = len(state["crew"][0]["marks"]) if state["crew"] else 30
-    # normalize_state keeps days; compute actual month length for safety.
     import calendar
 
     state["daysInMonth"] = calendar.monthrange(state["year"], state["month"])[1]

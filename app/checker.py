@@ -148,10 +148,6 @@ def normalize_crew(raw: Any, index: int, dim: int) -> dict[str, Any]:
     label = f"第 {index + 1} 位人员（{sheet}）"
     rank = _clean_text(raw.get("rank", ""), f"{label}的职位", 24)
     name = _clean_text(raw.get("name", ""), f"{label}的姓名", 40)
-    start_day = _as_int(raw.get("startDay", 1), f"{label}的上船日", 1, dim)
-    end_day = _as_int(raw.get("endDay", dim), f"{label}的下船日", 1, dim)
-    if start_day > end_day:
-        raise ValidationError(f"{label}的上船日不能晚于下船日")
     watchkeeper = bool(raw.get("watchkeeper", False))
     marks = _normalise_marks(raw.get("marks"), label, dim)
     remarks = _normalise_remarks(raw.get("remarks"), label, dim)
@@ -160,8 +156,6 @@ def normalize_crew(raw: Any, index: int, dim: int) -> dict[str, Any]:
         "rank": rank,
         "name": name,
         "watchkeeper": watchkeeper,
-        "startDay": start_day,
-        "endDay": end_day,
         "marks": marks,
         "remarks": remarks,
     }
@@ -219,10 +213,10 @@ def halfhour_label(offset: int) -> str:
     return f"{offset // 2:02d}:{('30' if offset % 2 else '00')}"
 
 
-def _work_sequence(crew: dict[str, Any]) -> list[int]:
+def _work_sequence(crew: dict[str, Any], dim: int) -> list[int]:
     marks = crew["marks"]
     seq: list[int] = []
-    for day in range(crew["startDay"], crew["endDay"] + 1):
+    for day in range(1, dim + 1):
         row = marks[day - 1]
         seq.extend(1 if ch in "VX" else 0 for ch in row)
     return seq
@@ -266,18 +260,17 @@ def _window_dict(start: datetime, end: datetime) -> dict[str, str]:
 
 def analyze_crew(crew: dict[str, Any], year: int, month: int) -> dict[str, Any]:
     """Run rules A-E for one person and return canonical violation details."""
-    start_day = crew["startDay"]
-    end_day = crew["endDay"]
-    base = datetime(year, month, start_day, 0, 0)
+    dim = days_in_month(year, month)
+    base = datetime(year, month, 1, 0, 0)
 
     def moment(offset: int) -> datetime:
         return base + timedelta(minutes=30 * offset)
 
-    seq = _work_sequence(crew)
+    seq = _work_sequence(crew, dim)
     total_slots = len(seq)
     ot_slots = sum(
         1
-        for day in range(start_day, end_day + 1)
+        for day in range(1, dim + 1)
         for ch in crew["marks"][day - 1]
         if ch == "X"
     )
@@ -522,8 +515,6 @@ def analyze_crew(crew: dict[str, Any], year: int, month: int) -> dict[str, Any]:
         "rank": crew["rank"],
         "name": crew["name"],
         "watchkeeper": crew["watchkeeper"],
-        "startDay": crew["startDay"],
-        "endDay": crew["endDay"],
         "ok": not violations,
         "violations": violations,
         "rowRules": {day: sorted(rules, key=lambda r: rule_order[r]) for day, rules in row_rules.items()},

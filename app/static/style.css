@@ -863,16 +863,6 @@ kbd {
 .cell.v { background: #e9eff5; color: #21384a; }
 .cell.x { background: #d9e5ff; color: #123fae; }
 .cell.v:hover, .cell.x:hover { filter: brightness(.97); }
-.row-inactive .day-head { background: #f5f1e9; }
-.row-inactive .dnum, .row-inactive .dow { color: #b8b0a2; }
-.row-inactive .dflag { display: none; }
-.row-inactive .cell {
-  background: repeating-linear-gradient(135deg, #faf7f0 0 4px, #f4efe5 4px 8px);
-  color: transparent !important;
-  cursor: default;
-  border-bottom-color: #f2ede4;
-}
-.row-inactive .cell:hover { outline: none; }
 .row-bad .day-head { background: #fbe8e3; box-shadow: inset 3px 0 0 var(--red), 3px 0 5px -4px rgba(120, 40, 30, .25); }
 .row-bad .dnum { color: #8b2c22; }
 .row-bad .dow { color: #a66a61; }

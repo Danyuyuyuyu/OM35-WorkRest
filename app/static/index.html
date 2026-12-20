@@ -92,8 +92,6 @@
                 <span id="crew-sheet">工作表：—</span>
                 <span class="sep">·</span>
                 <span id="crew-watch">WatchKeeper：N</span>
-                <span class="sep">·</span>
-                <span id="crew-range">在船日期：—</span>
               </p>
             </div>
           </div>
@@ -140,8 +138,8 @@
             </table>
           </div>
           <div class="grid-foot">
-            <span id="grid-foot-note">紫色数字表示在船日期；灰色行不在船上，不参与检查与导出。</span>
-            <span class="grid-foot-hint">↕ 表内可上下滚动查看 24–30 日</span>
+            <span id="grid-foot-note">整月 1 日至月末均参与检查与导出；空白格 = 休息，V/X = 工作。</span>
+            <span class="grid-foot-hint">↕ 表内可上下滚动查看全部日期</span>
           </div>
         </div>
 
@@ -208,23 +206,15 @@
             <input id="f-sheet" type="text" maxlength="31" autocomplete="off" placeholder="导出 Excel 中的页签名称">
             <small>每人一张工作表；名称在文件内必须唯一，不能包含 : \ / ? * [ ] 等字符，也不能用 PAGE 1 / PAGE 3。</small>
           </label>
-          <label class="form-field">
+          <label class="form-field form-field-wide">
             <span>值班 <em>WatchKeeper</em></span>
             <select id="f-watch">
               <option value="0">N — 不值班</option>
               <option value="1">Y — 值班</option>
             </select>
           </label>
-          <label class="form-field">
-            <span>上船日 <em>Sign on</em></span>
-            <select id="f-start"></select>
-          </label>
-          <label class="form-field">
-            <span>下船日 <em>Sign off</em></span>
-            <select id="f-end"></select>
-          </label>
         </div>
-        <p class="form-hint">上船日之前、下船日之后的日期在 Excel 中保持空白，不参与检查；修改日期范围会清空范围外的旧 V/X 与备注。</p>
+        <p class="form-hint">每位人员按所选月份整月填写（1 日至月末）；空白格 = 休息，V/X = 工作。增删人员或修改姓名不会清空已有 V/X 与备注。</p>
         <div id="crew-error" class="form-error" hidden></div>
       </div>
       <footer class="modal-foot">
@@ -246,7 +236,7 @@
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>
       <div class="modal-body">
-        <p class="form-hint">对应 Excel 中每行的 Remark 栏（如航次、港口、作业记录），仅显示在船日期；可留空。备注不参与 V/X 合规检查。</p>
+        <p class="form-hint">对应 Excel 中每行的 Remark 栏（如航次、港口、作业记录），显示所选月份全部日期；可留空。备注不参与 V/X 合规检查。</p>
         <div id="remarks-list" class="remarks-list"></div>
       </div>
       <footer class="modal-foot">
