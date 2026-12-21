@@ -3,8 +3,7 @@ import { $, $$, showToast } from '../core/dom.js';
 import { state, crew } from '../core/store.js';
 import { daysInMonth } from '../core/date.js';
 import { suggestSheet, validateCrew } from '../domain/roster.js';
-import { markEdited, scheduleAnalyze } from '../analysis.js';
-import { renderAll } from '../views/refresh.js';
+import { commitEdit } from '../analysis.js';
 
 export function clearCrewError() {
   const box = $('#crew-error');
@@ -94,10 +93,8 @@ export function submitCrewForm(e) {
     c.marks = c.marks.slice(0, dim);
     c.remarks = c.remarks || {};
   }
-  markEdited();
   $('#crew-dialog').close();
-  renderAll();
-  scheduleAnalyze(30);
+  commitEdit({ full: true });
   showToast(state.modalMode === 'add' ? `已添加人员：${v.name}（${v.sheet}）。` : `已保存人员：${v.name}（${v.sheet}）。`, 'ok', 3000);
 }
 export function deleteCrew(index) {
@@ -113,10 +110,8 @@ export function deleteCrew(index) {
   state.data.crew.splice(index, 1);
   if (state.selected >= state.data.crew.length) state.selected = state.data.crew.length - 1;
   if (state.reasonsFilter === 'selected' && state.selected < 0) state.selected = 0;
-  markEdited();
   const dlg = $('#crew-dialog');
   if (dlg && dlg.open) dlg.close();
-  renderAll();
-  scheduleAnalyze(30);
+  commitEdit({ full: true });
   showToast(`已删除人员：${c.name}（${c.sheet}）。`, 'ok', 3000);
 }

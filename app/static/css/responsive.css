@@ -1,0 +1,81 @@
+:root.compact {
+  --row-h: 22px; --hour-h: 22px; --half-h: 15px; --day-w: 66px;
+  --total-w: 46px; --rail: clamp(185px,15.5vw,232px); --pad: 14px;
+}
+.compact .topbar { height: 48px; }
+.compact .who { height: 58px; gap: 12px; }
+.compact #crew-avatar { height: 38px; width: 38px; font-size: 14px; }
+.compact #crew-name, .compact .stat b { font-size: 16px; }
+.compact .toolbar, .compact .rail-head { height: 42px; }
+.compact .roster-item { height: 34px; font-size: 12px; }
+.compact .toolbar button { height: 29px; }
+.compact #schedule-grid { font-size: 12px; }
+.compact .statusbar { height: 29px; }
+.compact .day-inner { gap: 4px; }
+.compact .review-head { padding-block: 2px; }
+.compact #check-stats b { font-size: 13px; }
+@media (max-width: 1199px) {
+  :root, :root.compact { --rail: 184px; --day-w: 62px; --total-w: 42px; --cell-w: 14px; --pad: 12px; }
+  .offline, .corner small { display: none; }
+  .roster-item, .compact .roster-item { gap: 4px; padding: 0 4px 0 6px; font-size: 11.5px; }
+  .roster-avatar { width: 30px; font-size: 11px; }
+  .who { gap: 9px; }
+  #crew-stats .stat { width: 78px; }
+  #check-stats .stat { gap: 4px; font-size: 11px; }
+  #check-stats b { font-size: 12px; }
+  .topbar { gap: 4px; }
+  #ship-label { max-width: 17vw; }
+  .day-inner { gap: 3px; }
+  .toolbar { gap: 1px; }
+  .brand { padding-right: 10px; }
+  .statusbar { gap: 12px; }
+}
+@media (max-width: 959px) {
+  aside { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 225px; box-shadow: 5px 0 15px #00132433; }
+  #btn-night span, #btn-compact span, #btn-page1 span, #analysis-time { display: none; }
+  #btn-page1 { padding: 0 7px; }
+  .brand { font-size: 16px; }
+  #btn-export { min-width: 92px; padding: 0 8px; }
+  .brand svg { width: 23px; }
+  .meta { font-size: 11px; gap: 6px; }
+  #check-stats { overflow: auto; gap: 12px; }
+  .compact #check-stats b { font-size: 12px; }
+  #check-stats .stat { padding-left: 6px; }
+}
+@media (max-width: 760px) {
+  .topbar, .compact .topbar { flex-wrap: wrap; height: auto; padding: 5px 8px; }
+  .vessel { flex: 1; }
+  .vessel summary { justify-content: start; }
+  #ship-label { max-width: 38vw; }
+  .topbar .grow { order: 1; flex-basis: 100%; height: 0; }
+  .topbar > button, #more { order: 2; }
+  .vessel .pop { left: -74px; }
+  #btn-export { margin-left: auto; }
+  .compact .who, .who { flex-wrap: wrap; height: auto; padding: 6px 10px; gap: 4px; }
+  .crew-identity { width: 100%; }
+  .who .grow, .divider, .toolbar button > span, .legend, #save-state { display: none; }
+  #crew-stats .stat { width: 70px; font-size: 11px; }
+  #crew-stats .stat b { font-size: 14px; }
+  .chip { margin-left: auto; }
+  .toolbar button { padding-inline: 5px; min-width: 28px; }
+  .brush-btn { font-size: 0; gap: 0; }
+  .review-head { gap: 3px; }
+  .review-head select { min-width: 0; max-width: 33vw; }
+  .statusbar { gap: 4px; padding: 0 4px; }
+  .modal-foot, .page1-prefill-actions { flex-wrap: wrap; }
+}
+@media (max-width: 475px) {
+  #cursor-info, .brand svg { display: none; }
+  .vessel summary { font-size: 12px; gap: 2px; }
+  #crew-stats .stat { width: 61px; }
+  .period select { font-size: 12px; padding-inline: 1px; }
+  .vessel .pop { left: -60px; }
+}
+@media (max-height: 820px), (max-width: 960px) {
+  .page1-body { overflow: auto; }
+  .page1-table-wrap { min-height: 205px; }
+  .modal-head, .modal-foot { padding: 8px 14px; }
+  .modal-head h3 { font-size: 17px; }
+  .page1-intro, .page1-format, .page1-prefill-note { line-height: 1.4; }
+  .page1-intro { padding: 3px 8px; }
+}

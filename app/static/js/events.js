@@ -2,11 +2,11 @@
    feature/view modules so this file reads as a map of user interactions. */
 import { $ } from './core/dom.js';
 import { state } from './core/store.js';
-import { touch, scheduleAnalyze } from './analysis.js';
+import { commitEdit, scheduleAnalyze } from './analysis.js';
 import { setBrush } from './views/roster.js';
-import { renderReasons, scrollToReasons, setReasonsFilter } from './views/reasons.js';
+import { renderReasons, setReasonsFilter } from './views/reasons.js';
 import { selectCrew } from './views/refresh.js';
-import { onMonthChange, onLoadSample, onClearHours } from './features/dataset.js';
+import { onMonthChange, onClearHours } from './features/dataset.js';
 import { openCrewModal, submitCrewForm, updateSuggestedSheet, clearCrewError, deleteCrew } from './features/crew.js';
 import { openRemarksModal, submitRemarks, clearRemarkInputs } from './features/remarks.js';
 import { openPage1Modal, savePage1Settings, resetPage1Draft, prefillFromPage1, updatePage1Field } from './features/page1.js';
@@ -14,16 +14,22 @@ import { openRules } from './rulebook.js';
 import { handleExport } from './features/export.js';
 import { bindGridInput } from './features/grid-input.js';
 
+import { flushDraft, unsaved } from './features/drafts.js';
+
 export function bindEvents() {
   // ship fields
-  $('#ship-name').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.name = e.target.value; touch(); scheduleAnalyze(); });
-  $('#ship-imo').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.imo = e.target.value; touch(); scheduleAnalyze(); });
-  $('#ship-flag').addEventListener('input', (e) => { if (!state.data) return; state.data.ship.flag = e.target.value; touch(); scheduleAnalyze(); });
+  for (const field of ['name', 'imo', 'flag']) {
+    $('#ship-' + field).addEventListener('input', e => {
+      if (!state.data) return;
+      state.data.ship[field] = e.target.value;
+      if (field === 'name') $('#ship-label').textContent = e.target.value || '填写船名';
+      commitEdit();
+    });
+  }
   $('#year').addEventListener('change', onMonthChange);
   $('#month').addEventListener('change', onMonthChange);
 
   // top actions
-  $('#btn-sample').addEventListener('click', onLoadSample);
   $('#btn-clear').addEventListener('click', onClearHours);
   $('#btn-export').addEventListener('click', handleExport);
   $('#btn-rules').addEventListener('click', openRules);
@@ -37,15 +43,24 @@ export function bindEvents() {
   });
   $('#btn-add-crew').addEventListener('click', () => openCrewModal('add'));
   $('#btn-edit').addEventListener('click', () => openCrewModal('edit'));
-  $('#btn-delete').addEventListener('click', () => deleteCrew(state.selected));
   $('#btn-remarks').addEventListener('click', openRemarksModal);
-  $('.crew-title-line').addEventListener('click', (e) => {
-    if (e.target.closest('[data-scroll-reasons]')) {
-      state.reasonsFilter = 'selected';
-      renderReasons();
-      scrollToReasons();
-    }
-  });
+  const panel = $('#reasons-panel');
+  let trigger;
+  function showReview(e) {
+    trigger = e.currentTarget;
+    panel.hidden = false;
+    state.rulesFilter = 'all';
+    setReasonsFilter(trigger.id === 'crew-violation-chip' ? 'selected' : 'all');
+    $('#reasons-filter-' + state.reasonsFilter).focus();
+    $('#reasons-body').scrollTop = 0;
+  }
+  for (const selector of ['#crew-violation-chip', '#summary-pill', '#review-open']) {
+    $(selector).addEventListener('click', showReview);
+  }
+  $('#review-close').onclick = () => {
+    panel.hidden = true;
+    trigger?.focus();
+  };
 
   // toolbar
   $('.brush-group').addEventListener('click', (e) => {
@@ -72,6 +87,10 @@ export function bindEvents() {
     state.rulesFilter = ruleSel.value || 'all';
     renderReasons();
   });
+  function jumpToReason(card) {
+    const { crewIndex, day, start, end } = card.dataset;
+    selectCrew(Number(crewIndex), { filter: 'selected', scrollDay: Number(day), start, end });
+  }
   $('#reasons-body').addEventListener('click', (e) => {
     if (e.target.closest('[data-retry-analysis]')) {
       scheduleAnalyze(0);
@@ -79,9 +98,7 @@ export function bindEvents() {
     }
     const card = e.target.closest('.reason-card');
     if (card) {
-      const idx = Number(card.dataset.crewIndex);
-      const day = Number(card.dataset.day);
-      selectCrew(idx, { filter: 'selected', scrollDay: day });
+      jumpToReason(card);
       return;
     }
     const group = e.target.closest('.reason-group-head');
@@ -94,9 +111,7 @@ export function bindEvents() {
     const card = e.target.closest('.reason-card');
     if (!card) return;
     e.preventDefault();
-    const idx = Number(card.dataset.crewIndex);
-    const day = Number(card.dataset.day);
-    selectCrew(idx, { filter: 'selected', scrollDay: day });
+    jumpToReason(card);
   });
 
   // grid painting
@@ -117,9 +132,10 @@ export function bindEvents() {
   ['#crew-dialog', '#remarks-dialog', '#page1-dialog', '#rules-dialog'].forEach((sel) => {
     const dlg = $(sel);
     if (!dlg) return;
-    dlg.addEventListener('toggle', () => {
+    // Also works on offline Edge installations without dialog toggle events.
+    new MutationObserver(() => {
       dlg._openSnapshot = dlg.open ? dialogSnapshot(dlg) : null;
-    });
+    }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
     dlg.addEventListener('cancel', (e) => {
       if (!dialogIsDirty(dlg)) return;
       e.preventDefault();
@@ -167,7 +183,8 @@ export function bindEvents() {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (state.data && (state.dirty || state.exporting)) {
+    if (state.data && (unsaved() || state.exporting || Array.from(document.querySelectorAll('dialog[open]')).some(dialogIsDirty))) {
+      flushDraft();
       e.preventDefault();
       e.returnValue = '';
       return '';

@@ -3,7 +3,7 @@
 import { $, PAD, showToast } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { exportSnapshot } from '../core/api.js';
-import { freshAnalysis, isAnalysisFresh } from '../analysis-state.js';
+import { freshAnalysis, isAnalysisFresh, visibleTotals } from '../analysis-state.js';
 import { syncExportButton, updateStatus } from '../views/summary.js';
 
 function downloadBlob(blob, filename) {
@@ -31,6 +31,9 @@ export async function handleExport() {
     syncExportButton();
     return;
   }
+  const totals = visibleTotals(freshAnalysis());
+  const { ship, year, month, crew } = state.data;
+  if (totals.total && !confirm(`${ship.name} · ${year} 年 ${month} 月 · ${crew.length} 人\n内置检查发现 ${totals.total} 项违规，涉及 ${totals.crews} 人。仍按当前记录导出 Excel 吗？`)) return;
   const versionAtStart = state.editVersion;
   const btn = $('#btn-export');
   state.exporting = true;

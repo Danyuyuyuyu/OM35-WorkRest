@@ -39,17 +39,6 @@ export function populateRuleFilter() {
   const valid = state.rulesFilter === 'all' || codes.indexOf(state.rulesFilter) >= 0;
   sel.value = valid ? state.rulesFilter : 'all';
 }
-export function rulesFootHtml() {
-  const codes = ruleCodes();
-  const use = (code) => codes.length ? codes.indexOf(code) >= 0 : true;
-  const parts = [];
-  if (use('R1')) parts.push('R1 任意 24h 休息 ≥' + esc(ruleLimit('rest24')) + 'h');
-  if (use('R2')) parts.push('R2 任意 7 天休息 ≥' + esc(ruleLimit('rest7d')) + 'h');
-  if (use('R4')) parts.push('R4 任意 24h 窗口须有一段与其相交的完整连续休息段 ≥' + esc(ruleLimit('longRest')) + 'h（不裁剪窗口两端）');
-  if (use('R5')) parts.push('R5 整月相邻完整休息段之间的工作间隔 ≤' + esc(ruleLimit('gapRest')) + 'h');
-  return '<strong>口径提示：</strong>' + parts.join('；') + '。窗口仅在本月内滑动、不跨月；空白 = 休息（含 30 分钟短休），V/X 均计工作；R4/R5 的完整连续休息段以整月为界、不裁剪。点击“规则 ' + esc(rulesLabel()) + ' 说明”查看完整口径与法规说明。';
-}
-
 export function buildRulesHtml() {
   const rules = (boot && boot.rules) || {};
   const rest24 = ruleLimit('rest24');

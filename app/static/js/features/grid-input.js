@@ -1,94 +1,91 @@
-/* Schedule matrix mouse painting and keyboard entry. Handles input on the
-   grid only; state/analysis and DOM helpers remain in their own modules. */
-import { $, $$ } from '../core/dom.js';
+/* Pointer and keyboard input share mark updates and per-crew history. */
+import { $ } from '../core/dom.js';
 import { state, crew } from '../core/store.js';
 import { daysInMonth } from '../core/date.js';
-import { cellAriaLabel } from '../views/grid.js';
-import { setBrush } from '../views/roster.js';
-import { touch, scheduleAnalyze } from '../analysis.js';
+import { rememberMarks, restoreMarks } from '../core/history.js';
+import { gridCellAt, focusGridCell, updateCell, syncMarks, guideCell } from '../views/grid.js';
+import { setBrush, renderHistory } from '../views/roster.js';
+import { commitEdit, scheduleAnalyze } from '../analysis.js';
 
-let painting = false;
-let lastCell = null;
+import { queueSave } from './drafts.js';
 
-function finishPaint() {
-  if (!painting) return;
-  painting = false;
-  lastCell = null;
-  const grid = $('#grid-scroll');
-  if (grid) grid.classList.remove('is-painting');
-}
-function paintCell(td) {
-  lastCell = td;
-  const c = crew();
-  if (!c) return;
+let stroke = null;
+
+function applyCell(action, td) {
+  const { person, brush } = action;
   const day = Number(td.dataset.day);
   const slot = Number(td.dataset.slot);
-  if (!Number.isInteger(day) || !Number.isInteger(slot) || day < 1 || day > daysInMonth()) return;
-  while (c.marks.length < daysInMonth()) c.marks.push('0'.repeat(48));
-  let row = String(c.marks[day - 1] || '').padEnd(48, '0');
-  const brush = state.brush;
-  const current = row[slot] || '0';
-  if (current === brush) return;
-  row = row.slice(0, slot) + brush + row.slice(slot + 1);
-  c.marks[day - 1] = row;
-  td.classList.toggle('v', brush === 'V');
-  td.classList.toggle('x', brush === 'X');
-  td.textContent = brush === 'V' ? 'V' : brush === 'X' ? 'X' : '';
-  td.setAttribute('aria-label', cellAriaLabel(day, slot, brush));
-  touch();
-  scheduleAnalyze();
+  const row = (person.marks[day - 1] || '').padEnd(48, '0');
+  if (action === stroke) td.classList.add('in-stroke');
+  if (row[slot] === brush) return;
+  if (!action.changed) {
+    rememberMarks(person);
+    action.changed = true;
+    commitEdit({ hold: action === stroke });
+  }
+  while (person.marks.length < day) person.marks.push('0'.repeat(48));
+  person.marks[day - 1] = row.slice(0, slot) + brush + row.slice(slot + 1);
+  updateCell(td, brush);
 }
-function onGridPointerDown(e) {
-  const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
-  if (!td) return;
-  // Touch taps are committed on click so a swipe can scroll the grid
-  // without painting the first cell under the finger.
-  if (e.pointerType === 'touch') return;
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
-  e.preventDefault();
-  painting = true;
-  lastCell = null;
-  focusGridCell(td, false);
-  const grid = $('#grid-scroll');
-  if (grid) grid.classList.add('is-painting');
-  paintCell(td);
-}
-function onGridPointerOver(e) {
-  if (!painting) return;
-  const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
-  if (!td || td === lastCell) return;
-  paintCell(td);
-}
-function onGridPointerUp() { finishPaint(); }
 
-/* Keyboard entry: Tab/arrows move the active cell; V/X/0 paint it and move on. */
-function gridCellAt(day, slot) {
-  const dim = daysInMonth();
-  if (!Number.isInteger(day) || !Number.isInteger(slot) || day < 1 || day > dim || slot < 0 || slot > 47) return null;
-  return document.querySelector('#schedule-grid td.cell[data-day="' + day + '"][data-slot="' + slot + '"]');
+function paintSingle(td) {
+  applyCell({ person: crew(), brush: state.brush }, td);
+  renderHistory();
 }
-function revealGridCell(td) {
-  const grid = $('#grid-scroll');
-  if (!grid) return;
-  const cr = td.getBoundingClientRect();
-  const gr = grid.getBoundingClientRect();
-  const corner = grid.querySelector('.corner');
-  const dayHead = grid.querySelector('.day-head');
-  const topInset = corner ? Math.max(0, corner.getBoundingClientRect().bottom - gr.top) : 0;
-  const leftInset = dayHead ? Math.max(0, dayHead.getBoundingClientRect().right - gr.left) : 0;
-  const pad = 4;
-  if (cr.left < gr.left + leftInset + pad) grid.scrollLeft -= (gr.left + leftInset + pad - cr.left);
-  else if (cr.right > gr.right - pad) grid.scrollLeft += (cr.right - (gr.right - pad));
-  if (cr.top < gr.top + topInset + pad) grid.scrollTop -= (gr.top + topInset + pad - cr.top);
-  else if (cr.bottom > gr.bottom - pad) grid.scrollTop += (cr.bottom - (gr.bottom - pad));
+
+function extendStroke(td) {
+  const last = stroke.last;
+  stroke.last = td;
+  if (!td || last === td) return;
+  if (!last) {
+    applyCell(stroke, td);
+    return;
+  }
+  // A single pointer sample can cross several half-hours or days.
+  const day = Number(last.dataset.day), slot = Number(last.dataset.slot);
+  const dy = Number(td.dataset.day) - day, dx = Number(td.dataset.slot) - slot;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let i = 1; i <= steps; i++) {
+    applyCell(stroke, gridCellAt(day + Math.round(dy * i / steps), slot + Math.round(dx * i / steps)));
+  }
 }
-function focusGridCell(td, reveal) {
-  if (!td) return;
-  $$('#schedule-grid td.cell[tabindex="0"]').forEach((el) => { if (el !== td) el.setAttribute('tabindex', '-1'); });
-  td.setAttribute('tabindex', '0');
-  try { td.focus({ preventScroll: true }); } catch (_) { td.focus(); }
-  if (reveal) revealGridCell(td);
+
+function startStroke(e) {
+  const td = e.target.closest('td.cell');
+  if (!td || stroke || e.pointerType === 'touch' || !e.isPrimary || e.button !== 0) return;
+  e.preventDefault();
+  state.autoPick = false;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  stroke = { id: e.pointerId, person: crew(), brush: state.brush };
+  focusGridCell(td, false);
+  extendStroke(td);
 }
+
+function moveStroke(e) {
+  if (stroke && stroke.id !== e.pointerId) return;
+  const target = stroke ? document.elementFromPoint(e.clientX, e.clientY) : e.target;
+  const td = target?.closest('#schedule-grid td.cell');
+  guideCell(td);
+  if (stroke) extendStroke(td);
+}
+
+function finishStroke(e) {
+  if (!stroke || (e.pointerId != null && e.pointerId !== stroke.id)) return;
+  if (e.type === 'pointerup') moveStroke(e);
+  const { changed } = stroke;
+  stroke = null;
+  document.querySelectorAll('.in-stroke').forEach(td => td.classList.remove('in-stroke'));
+  if (changed) { queueSave(); scheduleAnalyze(); }
+  renderHistory();
+}
+
+function restore(direction) {
+  if (stroke || !restoreMarks(crew(), direction)) return;
+  syncMarks();
+  renderHistory();
+  commitEdit();
+}
+
 function adjacentCell(td, step) {
   const day = Number(td.dataset.day);
   const slot = Number(td.dataset.slot);
@@ -97,7 +94,7 @@ function adjacentCell(td, step) {
   return gridCellAt(Math.floor(next / 48) + 1, next % 48);
 }
 function onGridKeyDown(e) {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (stroke || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
   if (!td || !$('#schedule-grid').contains(td)) return;
   const k = e.key.toLowerCase();
@@ -105,9 +102,14 @@ function onGridKeyDown(e) {
   if (Object.prototype.hasOwnProperty.call(brushFor, k)) {
     e.preventDefault();
     setBrush(brushFor[k]);
-    paintCell(td);
+    paintSingle(td);
     const next = adjacentCell(td, 1);
     if (next) focusGridCell(next, true);
+    return;
+  }
+  if (k === 'escape') {
+    e.preventDefault();
+    $('#btn-remarks').focus();
     return;
   }
   if (k === 'tab') {
@@ -133,16 +135,32 @@ function onGridKeyDown(e) {
 }
 
 export function bindGridInput() {
-  const gridScroll = $('#grid-scroll');
-  if (!gridScroll) return;
-  gridScroll.addEventListener('pointerdown', onGridPointerDown);
-  gridScroll.addEventListener('keydown', onGridKeyDown);
-  gridScroll.addEventListener('click', (e) => {
-    const td = e.target && e.target.closest ? e.target.closest('td.cell') : null;
-    if (td) { focusGridCell(td, false); paintCell(td); }
+  const grid = $('#grid-scroll');
+  grid.addEventListener('pointerdown', startStroke);
+  grid.addEventListener('pointermove', moveStroke);
+  grid.addEventListener('pointerleave', () => guideCell(null));
+  grid.addEventListener('focusin', e => guideCell(e.target.closest('td.cell')));
+  grid.addEventListener('focusout', () => guideCell(null));
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    grid.addEventListener(type, finishStroke);
+  }
+  window.addEventListener('blur', finishStroke);
+  grid.addEventListener('keydown', onGridKeyDown);
+  // Touch commits on tap, so finger scrolling never paints a cell.
+  grid.addEventListener('click', e => {
+    if (stroke || (e.pointerType && e.pointerType !== 'touch')) return;
+    const td = e.target.closest('td.cell');
+    if (td) { focusGridCell(td, false); paintSingle(td); }
   });
-  gridScroll.addEventListener('pointerover', onGridPointerOver);
-  window.addEventListener('pointerup', onGridPointerUp, true);
-  window.addEventListener('pointercancel', onGridPointerUp, true);
-  window.addEventListener('blur', finishPaint);
+
+  $('#btn-undo').addEventListener('click', () => restore('undo'));
+  $('#btn-redo').addEventListener('click', () => restore('redo'));
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+    if (e.target.closest('input,textarea,select,[contenteditable]') || $('dialog[open]')) return;
+    const k = e.key.toLowerCase();
+    if (k !== 'z' && k !== 'y') return;
+    e.preventDefault();
+    restore(k === 'y' || e.shiftKey ? 'redo' : 'undo');
+  });
 }

@@ -2,14 +2,14 @@
    for prefilling V/X; saving it never edits any crew marks. */
 import { $, $$, esc, showToast } from '../core/dom.js';
 import { state, boot, crew } from '../core/store.js';
+import { rememberMarks } from '../core/history.js';
 import { daysInMonth } from '../core/date.js';
 import {
   parsePage1Schedule, formatPage1Hours, currentPage1Rows, defaultPage1,
   matchPage1Rows, crewUnmatchedLabel
 } from '../domain/page1.js';
 import { hasAnyMarks, hasAnyRemarks } from '../domain/roster.js';
-import { markEdited, scheduleAnalyze } from '../analysis.js';
-import { renderAll } from '../views/refresh.js';
+import { commitEdit } from '../analysis.js';
 
 let page1Draft = null;
 
@@ -127,11 +127,9 @@ export function savePage1Settings() {
   const v = page1ValidateDraft();
   if (!v.ok) { page1FocusFirstError(v); return; }
   state.data.page1 = page1CanonicalRows(v);
-  markEdited();
   const dlg = $('#page1-dialog');
   if (dlg && dlg.open) dlg.close();
-  renderAll();
-  scheduleAnalyze(30);
+  commitEdit({ full: true });
   showToast('PAGE 1 排班已保存；未修改任何人员的 V/X 与备注。', 'ok', 3800);
 }
 export function resetPage1Draft() {
@@ -174,19 +172,15 @@ export function prefillFromPage1(scope) {
   const dim = daysInMonth();
   matched.forEach(function (m) {
     const parsed = col === 'port' ? m.row.portParsed : m.row.seaParsed;
-    const slots = parsed.slots;
-    m.crew.marks = Array.from({ length: dim }, function () {
-      let row = '';
-      for (let s = 0; s < 48; s += 1) row += slots.has(s) ? 'V' : '0';
-      return row;
-    });
+    const row = Array.from({ length: 48 }, (_, slot) => parsed.slots.has(slot) ? 'V' : '0').join('');
+    if (m.crew.marks.slice(0, dim).every(day => day === row) && m.crew.marks.length >= dim) return;
+    rememberMarks(m.crew);
+    m.crew.marks = Array(dim).fill(row);
   });
   state.data.page1 = page1CanonicalRows(v);
-  markEdited();
   const dlg = $('#page1-dialog');
   if (dlg && dlg.open) dlg.close();
-  renderAll();
-  scheduleAnalyze(30);
+  commitEdit({ full: true });
   const unmatchedNote = unmatched.length ? '；未匹配已跳过：' + unmatched.map(crewUnmatchedLabel).join('、') : '';
   const abNote = match.viaAb ? '；通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。' : '';
   showToast('已按' + colLabel + '排班预填 ' + matched.length + ' 名人员的整月 V/X，并保存 PAGE 1 设置' + unmatchedNote + abNote + '。', (unmatched.length || match.viaAb) ? '' : 'ok', (unmatched.length || match.viaAb) ? 9500 : 4600);

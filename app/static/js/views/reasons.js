@@ -1,8 +1,9 @@
 /* Violation reasons panel: filtered cards, grouped "all crew" list and
    empty/error/loading states. */
-import { $, esc, scrollBehavior } from '../core/dom.js';
+import { $, esc } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { freshAnalysis, resultFor, visibleViolations } from '../analysis-state.js';
+import { windowRange } from './grid.js';
 import { rulesLabel } from '../rulebook.js';
 
 function emptyState(kind, title, desc, detail) {
@@ -13,12 +14,29 @@ function emptyState(kind, title, desc, detail) {
     ${detail ? `<span class="error-detail">${esc(detail)}</span>` : ''}
   </div>`;
 }
+
+function timeline(v, index) {
+  const { first, stop, valid } = windowRange(v.day, v.window?.start, v.window?.end);
+  if (!valid) return '';
+  const marks = state.data.crew[index].marks;
+  let segments = '';
+  for (let i = first; i < stop;) {
+    const row = marks[Math.floor(i / 48)] || '';
+    const ch = row[i % 48] || '0';
+    let next = i + 1;
+    while (next < stop && next % 48 && (row[next % 48] || '0') === ch) next++;
+    segments += `<i class="${ch === 'V' ? 'v' : ch === 'X' ? 'x' : ''}${i % 48 === 0 ? ' midnight' : ''}" style="flex:${next - i}"></i>`;
+    i = next;
+  }
+  return `<div class="timeline" title="青绿为工作，蓝紫为加班，灰色为休息，竖线为午夜"><span>${esc(v.window.start.slice(5).replace('T', ' '))}</span><div>${segments}</div><span>${esc(v.window.end.slice(5).replace('T', ' '))}</span></div>`;
+}
+
 function violationCard(v, index) {
   const shortDate = String(v.date || '').slice(5);
   const winLabel = (v.window && v.window.label) ? String(v.window.label) : '';
   const text = String(v.text || '');
   const meta = winLabel && text.indexOf(winLabel) < 0 ? `窗口：${winLabel}` : '';
-  return `<article class="reason-card" data-crew-index="${index}" data-day="${v.day}" tabindex="0" role="button" aria-label="规则 ${esc(v.rule)}：${esc(v.title)}，${esc(v.date || '')}${winLabel ? '，窗口 ' + esc(winLabel) : ''}，点击跳到对应人员与行">
+  return `<article class="reason-card" data-crew-index="${index}" data-day="${v.day}" data-start="${esc(v.window?.start)}" data-end="${esc(v.window?.end)}" tabindex="0" role="button" aria-label="规则 ${esc(v.rule)}：${esc(v.title)}，${esc(v.date || '')}${winLabel ? '，窗口 ' + esc(winLabel) : ''}，点击定位到该人员的窗口起点">
       <div class="reason-top">
         <span class="rule-chip">${esc(v.rule)}</span>
         <span class="reason-title">${esc(v.title)}</span>
@@ -26,11 +44,13 @@ function violationCard(v, index) {
       </div>
       <p class="reason-text">${esc(text)}</p>
       ${meta ? `<div class="reason-meta">${esc(meta)}</div>` : ''}
+      ${timeline(v, index)}
     </article>`;
 }
 export function renderReasons() {
   const body = $('#reasons-body');
   if (!body || !state.data) return;
+  if ($('#reasons-panel').hidden) return;
   const filter = state.reasonsFilter;
   const ruleFilter = state.rulesFilter || 'all';
   const matchRule = (v) => ruleFilter === 'all' || v.rule === ruleFilter;
@@ -53,16 +73,13 @@ export function renderReasons() {
   if (ruleSel && ruleSel.value !== ruleFilter) ruleSel.value = ruleFilter;
 
   if (state.analysisError) {
-    body.classList.remove('is-pending');
     body.innerHTML = emptyState('error', '检查失败', '当前数据未通过检查，请根据提示修改后重试，或点击下方重新检查。', state.analysisError) + '<div class="empty-actions"><button type="button" class="btn btn-small btn-outline" data-retry-analysis>重新检查</button></div>';
     return;
   }
   if (!analysis) {
-    body.classList.remove('is-pending');
     body.innerHTML = emptyState('loading', '正在检查', '正在按规则 ' + rulesLabel() + ' 检查整月日期与滑动窗口。');
     return;
   }
-  body.classList.remove('is-pending');
 
   let html = '';
   if (filter === 'selected') {
@@ -94,10 +111,6 @@ export function renderReasons() {
     }
   }
   body.innerHTML = html;
-}
-export function scrollToReasons() {
-  const panel = $('#reasons-panel');
-  if (panel) panel.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
 }
 /* After a grouped reason list collapses to the selected crew, keep keyboard
    focus inside the reasons panel instead of dropping it on <body>. */

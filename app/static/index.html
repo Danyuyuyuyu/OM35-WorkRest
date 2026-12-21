@@ -3,178 +3,129 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      if (localStorage.getItem('om35-night') === 'true') document.documentElement.classList.add('night');
+    } catch { /* Browser storage may be disabled. */ }
+  </script>
   <title>OM 35 工时与休息检查</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/grid.css">
+  <link rel="stylesheet" href="/css/dialogs.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+  <link rel="stylesheet" href="/css/motion.css">
 </head>
 <body>
-  <div id="app" class="app">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+    <symbol id="ship" viewBox="0 0 32 32"><path d="M6 21 3 14l13-5 13 5-3 7M16 9v12M8 12V6h16v6M16 2v4M2 24q4 3 7 0 4 3 7 0 4 3 7 0 4 3 7 0M6 29h20"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 2v13l-5-5m5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></symbol>
+    <symbol id="notes" viewBox="0 0 24 24"><path d="M5 3h14v12l-6 6H5zM13 21v-6h6M9 8h6M9 12h3"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2m4 0h2M8 17h2"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></symbol>
+    <symbol id="density" viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 14h16M4 19h16"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M4 10h11a6 6 0 0 1 0 12h-4M10 4l-6 6 6 6" transform="translate(0 -1)"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M3 5h12v4H3zM8 15h13v4H8z"/></symbol>
+  </defs></svg>
+  <div id="app" class="app" inert>
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true"><span class="mark-top">OM</span><span class="mark-num">35</span></div>
-        <div class="brand-text">
-          <h1>工时与休息检查</h1>
-          <p>Shipboard Work Hours &amp; Rest Periods · 离线填写与内置休息规则检查</p>
+      <div class="brand"><svg><use href="#ship"/></svg>OM 35</div>
+      <details class="vessel">
+        <summary title="编辑船舶信息"><span id="ship-label"></span>⌄</summary>
+        <div class="pop">
+          <label>船名<input id="ship-name" maxlength="60" spellcheck="false"></label>
+          <label>IMO 编号<input id="ship-imo" maxlength="24" spellcheck="false"></label>
+          <label>船旗<input id="ship-flag" maxlength="40" spellcheck="false"></label>
+          <button class="btn btn-primary" id="ship-done">完成</button>
         </div>
+      </details>
+      <div class="period">
+        <select id="year" aria-label="年份"></select>
+        <select id="month" aria-label="月份"></select>
       </div>
-
-      <div class="top-fields" aria-label="船舶与月份">
-        <label class="field field-ship">
-          <span class="field-label">船名 <em>Ship</em></span>
-          <input id="ship-name" type="text" maxlength="60" spellcheck="false" autocomplete="off" placeholder="例：ASL HAIPHONG">
-        </label>
-        <label class="field field-imo">
-          <span class="field-label">IMO <em>No.</em></span>
-          <input id="ship-imo" type="text" maxlength="24" spellcheck="false" autocomplete="off" placeholder="9963724">
-        </label>
-        <label class="field field-flag">
-          <span class="field-label">船旗 <em>Flag</em></span>
-          <input id="ship-flag" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="LIBERIA">
-        </label>
-        <div class="field field-date">
-          <span class="field-label">月份 <em>Month</em></span>
-          <div class="date-selects">
-            <select id="year" aria-label="年份"></select>
-            <select id="month" aria-label="月份"></select>
-          </div>
+      <span class="grow"></span>
+      <span class="offline">本机离线</span>
+      <button id="btn-night" title="切换夜间模式" aria-label="夜间模式"><svg><use href="#moon"/></svg><span>夜间</span></button>
+      <button id="btn-compact" title="切换紧凑模式" aria-label="紧凑模式"><svg><use href="#density"/></svg><span>紧凑</span></button>
+      <button id="btn-page1" title="PAGE 1 排班模板" aria-label="排班模板"><svg><use href="#calendar"/></svg><span>排班模板</span></button>
+      <button id="btn-export" disabled><svg><use href="#save"/></svg><span id="export-label">导出 Excel</span></button>
+      <details id="more">
+        <summary aria-label="更多操作" title="更多操作">•••</summary>
+        <div class="pop">
+          <button id="btn-rules"></button>
+          <a href="/?demo=1" target="_blank" rel="noopener" id="btn-sample">新窗口查看示例 ↗</a>
+          <button id="btn-clear">清空本月全员工时</button>
         </div>
-      </div>
-
-      <div class="top-actions">
-        <button id="btn-sample" type="button" class="btn btn-ghost-light" title="重新载入内置示例数据">载入示例</button>
-        <button id="btn-clear" type="button" class="btn btn-ghost-light" title="清空所有人 V/X，保留人员、船舶与备注">清空工时</button>
-        <button id="btn-page1" type="button" class="btn btn-ghost-light" title="编辑 PAGE 1 排班模板，或按职位把海上/在港排班预填为个人 V/X">PAGE 1 排班</button>
-        <button id="btn-export" type="button" class="btn btn-primary" disabled title="正在载入数据…">
-          <span class="btn-icon" aria-hidden="true">↓</span><span id="export-label">导出 Excel</span>
-        </button>
-      </div>
+      </details>
     </header>
-
-    <div class="summary-strip">
-      <div id="save-state" class="save-state"><span class="dot"></span><span class="save-text">正在载入…</span></div>
-      <div class="summary-center">
-        <div id="summary-pill" class="summary-pill"><span class="dot"></span><span>正在检查…</span></div>
-        <span class="summary-note">仅依据 V/X 与空白判定 · 红行 = 违规锚点日</span>
-      </div>
-      <div class="summary-right">
-        <span id="analysis-time" class="analysis-time">—</span>
-        <button id="btn-rules" type="button" class="link-btn">规则 R1、R2、R4、R5 说明</button>
-      </div>
-    </div>
-
-    <div class="local-note" role="note">离线本地版：数据仅保存在当前页面，刷新、关闭页面或误切月份都会丢失，请及时导出 Excel。切月、载入示例、清空工时时会先要求确认。</div>
-
-    <main class="layout">
-      <aside class="roster-panel card" aria-label="人员名单">
-        <div class="panel-head">
-          <div>
-            <h2>人员名单</h2>
-            <p>每人一张独立工作表</p>
-          </div>
-          <button id="btn-add-crew" type="button" class="btn btn-small btn-navy">＋ 添加</button>
+    <div class="workspace">
+      <aside>
+        <div class="rail-head">船员名单 <span id="crew-count"></span><span class="grow"></span>
+          <button id="btn-add-crew" aria-label="添加船员">＋</button>
+          <button id="btn-collapse" title="收起名单" aria-label="收起名单"><svg><use href="#panel"/></svg></button>
         </div>
-        <div id="roster-list" class="roster-list" role="list"></div>
-        <div class="roster-foot">
-          <span class="legend-dot v-dot"></span>V 工作
-          <span class="legend-dot x-dot"></span>X 加班
-          <span class="legend-dot r-dot"></span>空白 休息
-        </div>
+        <div id="roster-list"></div>
+        <button id="summary-pill" aria-controls="reasons-panel"></button>
       </aside>
-
-      <section class="workspace" aria-label="填表与检查">
-        <div class="crew-head card">
+      <main>
+        <div class="who">
           <div class="crew-identity">
-            <div id="crew-avatar" class="crew-avatar" aria-hidden="true">MST</div>
-            <div class="crew-title-wrap">
+            <div id="crew-avatar"></div>
+            <div class="person">
               <div class="crew-title-line">
-                <h2 id="crew-name">—</h2>
-                <span id="crew-rank" class="rank-tag">—</span>
-                <button id="crew-violation-chip" type="button" class="chip chip-pending" aria-controls="reasons-panel" title="查看本页违规原因">检查中…</button>
+                <h2 id="crew-name"></h2>
+                <button id="btn-edit" aria-label="编辑船员" title="编辑或删除船员"><svg><use href="#edit"/></svg></button>
               </div>
-              <p class="crew-sub">
-                <span id="crew-sheet">工作表：—</span>
-                <span class="sep">·</span>
-                <span id="crew-watch">WatchKeeper：N</span>
-              </p>
+              <div class="meta"><span id="crew-rank"></span><span id="crew-sheet"></span><span id="crew-watch"></span></div>
             </div>
           </div>
-          <div class="crew-actions">
-            <button id="btn-remarks" type="button" class="btn btn-small btn-outline">备注</button>
-            <button id="btn-edit" type="button" class="btn btn-small btn-outline">编辑人员</button>
-            <button id="btn-delete" type="button" class="btn btn-small btn-outline-danger">删除</button>
-          </div>
-          <div id="crew-stats" class="crew-stats" aria-label="本页工时统计"></div>
+          <span class="grow"></span>
+          <div id="crew-stats" aria-label="本月统计"></div>
+          <button id="crew-violation-chip" aria-controls="reasons-panel">检查中…</button>
         </div>
-
-        <div class="toolbar card">
-          <div class="brush-group" role="group" aria-label="画笔">
-            <span class="toolbar-label">画笔</span>
-            <button type="button" class="brush-btn brush-v" data-brush="V" title="标记为工作 V（快捷键 V）"><span class="brush-sample">V</span>工作</button>
-            <button type="button" class="brush-btn brush-x" data-brush="X" title="标记为加班 X（快捷键 X）"><span class="brush-sample">X</span>加班</button>
-            <button type="button" class="brush-btn brush-rest" data-brush="0" title="清为空白即休息（快捷键 0 / Delete）"><span class="brush-sample"></span>休息 / 清空</button>
+        <div class="toolbar">
+          <div class="brush-group" role="group" aria-label="选择画笔">
+            <button class="brush-btn brush-v" data-brush="V" title="工作（V）"><b>V</b>工作</button>
+            <button class="brush-btn brush-x" data-brush="X" title="加班（X）"><b>X</b>加班</button>
+            <button class="brush-btn brush-rest" data-brush="0" title="休息（0 或 Delete）"><b>0</b>休息</button>
           </div>
-          <div class="toolbar-hint">
-            <span class="hint-key">点击</span>或<span class="hint-key">按住拖动</span>连续填格
-            <span class="hint-sep">·</span>点格子后 <kbd>V</kbd> <kbd>X</kbd> <kbd>0</kbd> 逐格填并后移；<kbd>Tab</kbd> / 方向键移动
-          </div>
+          <span class="divider"></span>
+          <button id="btn-undo" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled><svg><use href="#back"/></svg></button>
+          <button id="btn-redo" title="重做 (Ctrl+Y)" aria-label="重做" disabled><svg><use href="#back"/></svg></button>
+          <span class="grow"></span>
+          <button id="btn-remarks" title="备注" aria-label="备注"><svg><use href="#notes"/></svg><span>备注</span></button>
+          <button id="btn-bars" title="切换连续时间条" aria-label="时间条"><svg><use href="#bars"/></svg><span>时间条</span></button>
+          <button id="btn-focus" title="切换名单" aria-label="切换名单"><svg><use href="#panel"/></svg><span>专注录入</span></button>
         </div>
-
-        <div class="grid-card card">
-          <div class="grid-head">
-            <div>
-              <h3>24 小时工作 / 休息记录</h3>
-              <p>每格 30 分钟，从左到右 00:00 → 23:30。空白 = 休息（含 30 分钟短休）；V/X 均计为工作，X 另计加班。点击/轻点填格，鼠标按住拖动可连填，触屏滑动滚表。</p>
-            </div>
-            <div class="grid-legend">
-              <span><i class="cell-demo v"></i>V 工作</span>
-              <span><i class="cell-demo x"></i>X 加班</span>
-              <span><i class="cell-demo rest"></i>空白 休息</span>
-              <span title="R1、R2、R4：最差窗口的开始日；R5：相邻完整休息段之间工作间隔的开始日"><i class="row-demo"></i>红色行 = 违规锚点日</span>
-            </div>
-          </div>
-          <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="工时表格，可滚动">
-            <table id="schedule-grid" class="schedule-grid">
-              <thead>
-                <tr><th class="corner" rowspan="2"><span>日期</span><small>DAY</small></th></tr>
-              </thead>
-              <tbody><tr><td class="loading-cell">正在载入…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="grid-foot">
-            <span id="grid-foot-note">仅检查所选月份整月 1 日至月末；空白格 = 休息（含 30 分钟短休），V/X 均计为工作。红行标出锚点日，详见规则说明。</span>
-            <span class="grid-foot-hint">↕ 表内可上下滚动查看全部日期</span>
-          </div>
+        <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="工时表格，可滚动">
+          <table id="schedule-grid" aria-label="每格半小时，空白 = 休息，V 和 X 均计为工作"></table>
         </div>
-
-        <div id="reasons-panel" class="reasons card">
-          <div class="reasons-head">
-            <div class="reasons-title">
-              <h3>违规原因</h3>
-              <p>每一条都给出规则、锚点日期与具体窗口；点击可跳到对应人员与行。</p>
+        <section id="reasons-panel" aria-label="违规复核" hidden>
+          <div class="review-head">
+            <div role="tablist" aria-label="复核范围">
+              <button id="reasons-filter-selected" role="tab" aria-controls="reasons-body">本页 <b id="reason-count-selected"></b></button>
+              <button id="reasons-filter-all" role="tab" aria-controls="reasons-body">全部人员 <b id="reason-count-all"></b></button>
             </div>
-            <div class="reasons-tools">
-              <label class="rule-filter"><span>规则</span>
-                <select id="reasons-rule-filter" aria-label="按规则筛选违规原因"><option value="all">全部规则</option></select>
-              </label>
-              <div class="segmented" role="tablist" aria-label="原因筛选">
-                <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab" aria-selected="true" aria-controls="reasons-body" tabindex="0">本页 <span id="reason-count-selected">0</span></button>
-                <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab" aria-selected="false" aria-controls="reasons-body" tabindex="-1">全部人员 <span id="reason-count-all">0</span></button>
-              </div>
-            </div>
+            <select id="reasons-rule-filter" aria-label="按规则筛选"></select>
+            <span class="grow"></span>
+            <button id="review-close" aria-label="收起复核面板">×</button>
           </div>
-          <div id="reasons-body" class="reasons-body" role="tabpanel" aria-labelledby="reasons-filter-selected" tabindex="0">
-            <div class="empty-state"><div class="empty-icon">…</div><h4>正在检查</h4><p>稍候，正在按内置规则 R1、R2、R4、R5 检查当前数据。</p></div>
-          </div>
-          <div class="reasons-foot" id="reasons-foot">
-            <strong>口径提示：</strong>R1 任意 24h 休息 ≥10h；R2 任意 7 天休息 ≥77h；R4 任意 24h 窗口须有一段与其相交的完整连续休息段 ≥6h（不裁剪窗口两端）；R5 整月相邻完整休息段之间的工作间隔 ≤14h。窗口仅在本月内滑动、不跨月；空白 = 休息（含 30 分钟短休），V/X 均计工作；R4/R5 的完整连续休息段以整月为界、不裁剪。点击“规则 R1、R2、R4、R5 说明”查看完整口径与法规说明。
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="app-foot">
-      <span>OM 35 · 工时与休息检查程序（离线本地版）</span>
-      <span>仅依据 V/X 自动排查内置规则，不替代船岸管理审核或正式合规认定；检查结果只在界面提示，导出文件保持原模板格式。</span>
+          <div id="check-stats"></div>
+          <div id="reasons-body" role="tabpanel" tabindex="0"></div>
+        </section>
+      </main>
+    </div>
+    <footer class="statusbar">
+      <button id="draft-status" aria-live="polite"></button>
+      <span id="save-state"><span class="save-text"></span></span>
+      <span class="grow"></span>
+      <span id="cursor-info"></span>
+      <span class="legend">每格 30 分钟 · 空白 = 休息</span>
+      <span id="analysis-time"></span>
+      <button id="review-open">全船复核 ↑</button>
     </footer>
   </div>
 

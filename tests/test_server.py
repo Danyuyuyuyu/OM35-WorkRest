@@ -3,7 +3,10 @@ import copy
 import http.client
 import io
 import json
+import tempfile
 import threading
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 import urllib.error
 import urllib.parse
@@ -32,6 +35,60 @@ class ServerApiTests(unittest.TestCase):
         cls.httpd.server_close()
         cls.thread.join(timeout=3)
 
+    def draft(self, payload, origin=None):
+        request = urllib.request.Request(
+            self.base + "/api/draft", data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "X-OM35-Draft": "1",
+                     "Origin": origin or self.base})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response)["draft"]
+
+    def test_draft_months_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp) / "drafts.sqlite3"):
+            self.assertIsNone(self.draft({"action": "read"}))
+            data = load_sample()
+            data["crew"][4]["remarks"]["1"] = "夜航"
+            data["page1"][0]["sea"] = "0800-1200"
+            saved = self.draft(dict(action="save", revision=0, selected=4, data=data))
+            self.assertEqual(self.draft({"action": "read"}), dict(saved, selected=4, data=data))
+            data["month"] = 12
+            self.assertIsNone(self.draft(dict(action="read", period=202612)))
+            self.draft(dict(action="save", revision=0, selected=0, data=data))
+            self.assertEqual(self.draft(dict(action="read"))["data"]["month"], 12)
+            self.assertEqual(self.draft(dict(action="read", period=202611))["selected"], 4)
+            self.assertNotIn("夜航", self.get("/api/bootstrap").read().decode())
+
+    def test_draft_stale_revision_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp) / "drafts.sqlite3"):
+            data = load_sample()
+            request = dict(action="save", selected=0, revision=0, data=data)
+            request["revision"] = self.draft(request)["revision"]
+            data["ship"]["name"] = "NEW"
+            self.draft(request)
+            data["ship"]["name"] = "STALE"
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                self.draft(request)
+            self.assertEqual(err.exception.code, 409)
+            self.assertEqual(self.draft(dict(action="read"))["data"]["ship"]["name"], "NEW")
+
+    def test_draft_rejects_invalid_input(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp) / "drafts.sqlite3"):
+            for request in [dict(action="save", data=load_sample(), revision=0, selected=85),
+                            dict(action="save", data={}), dict(action="read", period=202613),
+                            dict(action="drop")]:
+                with self.assertRaises(urllib.error.HTTPError) as err:
+                    self.draft(request)
+                self.assertEqual(err.exception.code, 400)
+            self.assertFalse(server.DRAFT_PATH.exists())
+
+    def test_draft_same_origin_only(self):
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.draft(dict(action="read"), "http://example.invalid")
+        self.assertEqual(err.exception.code, 403)
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.post("/api/draft", dict(action="read"))
+        self.assertEqual(err.exception.code, 403)
+
     def get(self, path):
         return urllib.request.urlopen(self.base + path, timeout=5)
 
@@ -56,8 +113,8 @@ class ServerApiTests(unittest.TestCase):
             payload = json.loads(response.read())
             server_header = response.headers.get("Server", "")
         self.assertEqual(payload, {"ok": True, "service": "om35-workrest"})
-        self.assertEqual(server.Handler.server_version, "OM35Checker/2.1")
-        self.assertTrue(server_header.startswith("OM35Checker/2.1"))
+        self.assertEqual(server.Handler.server_version, "OM35Checker/2.3")
+        self.assertTrue(server_header.startswith("OM35Checker/2.3"))
 
     def test_static_assets(self):
         with self.get("/") as response:
@@ -70,7 +127,19 @@ class ServerApiTests(unittest.TestCase):
         self.assertNotIn('<script src="/app.js">', html)
         with self.get("/style.css") as response:
             css = response.read().decode("utf-8")
-        self.assertIn(".grid-scroll", css)
+        self.assertIn("--cell-w", css)
+        sheets = {path.stem for path in (server.STATIC_DIR / "css").glob("*.css")}
+        self.assertEqual(sheets, set(server.CSS_FILES))
+        for name in sheets:
+            url = f"/css/{name}.css"
+            self.assertIn(f'href="{url}"', html)
+            with self.get(url) as response:
+                self.assertEqual(response.headers.get_content_type(), "text/css")
+                body = response.read().decode("utf-8")
+                self.assertTrue(body.strip())
+                if name == "grid":
+                    self.assertIn(".grid-scroll", body)
+        self.assertEqual(self.raw_status("/css/unlisted.css"), 404)
         with self.get("/favicon.ico") as response:
             self.assertEqual(response.status, 204)
 
@@ -85,7 +154,9 @@ class ServerApiTests(unittest.TestCase):
             conn.close()
 
     def test_static_es_modules_are_allow_listed(self):
-        self.assertEqual(len(server.JS_MODULES), 24)
+        root = server.STATIC_DIR / "js"
+        modules = {path.relative_to(root).as_posix() for path in root.rglob("*.js")}
+        self.assertEqual(modules, set(server.JS_MODULES))
         self.assertIn("/js/app.js", server.STATIC_FILES)
         self.assertNotIn("/app.js", server.STATIC_FILES)
         for rel in server.JS_MODULES:
@@ -116,7 +187,7 @@ class ServerApiTests(unittest.TestCase):
     def test_bootstrap_returns_sample_and_catalog(self):
         with self.get("/api/bootstrap") as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["version"], "2.1.0")
+        self.assertEqual(payload["version"], "2.3.0")
         self.assertEqual(
             payload["limits"],
             {

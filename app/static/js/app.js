@@ -4,13 +4,16 @@ import { $, PAD, deepClone, showFatal } from './core/dom.js';
 import { state, setBoot } from './core/store.js';
 import { loadBootstrap } from './core/api.js';
 import { defaultPage1 } from './domain/page1.js';
-import { populateRuleFilter, rulesFootHtml, rulesLabel } from './rulebook.js';
+import { populateRuleFilter, rulesLabel } from './rulebook.js';
 import { fillYearOptions, fillMonthOptions, populateRankDatalist } from './views/header.js';
-import { renderAll } from './views/refresh.js';
 import { scheduleAnalyze } from './analysis.js';
 import { bindEvents } from './events.js';
 
+import { bindDrafts, readDraft, useDraft } from './features/drafts.js';
+import { initDisplay } from './features/display.js';
+
 async function init() {
+  initDisplay();
   let boot;
   try {
     boot = await loadBootstrap();
@@ -29,10 +32,7 @@ async function init() {
   populateRuleFilter();
   $('#btn-rules').textContent = '规则 ' + rulesLabel() + ' 说明';
   $('#rules-title').textContent = '规则 ' + rulesLabel() + ' 说明';
-  $('#btn-sample').title = '重新载入内置示例（' + boot.sample.ship.name + ' / ' + boot.sample.year + '-' + PAD(boot.sample.month) + '）';
-  const foot = $('#reasons-foot');
-  if (foot) foot.innerHTML = rulesFootHtml();
-  bindEvents();
+  $('#btn-sample').title = '在独立窗口打开示例（' + boot.sample.ship.name + ' / ' + boot.sample.year + '-' + PAD(boot.sample.month) + '）';
 
   state.data = deepClone(boot.sample);
   state.data.page1 = defaultPage1(boot.page1);
@@ -43,13 +43,19 @@ async function init() {
   state.selected = 2 < state.data.crew.length ? 2 : 0;
   state.brush = 'V';
   state.reasonsFilter = 'selected';
-  state.autoPick = true;
-  state.analyzing = true;
-  state.analysis = null;
-  state.analysisError = null;
-  state.lastAnalyzeAt = null;
-  renderAll();
-  scheduleAnalyze(40);
+  try {
+    const draft = await readDraft();
+    useDraft(draft);
+    state.autoPick = !draft;
+    state.dirty = !!draft;
+  } catch (error) {
+    showFatal('无法读取本机草稿，请检查本地服务及磁盘后刷新页面。' + error.message);
+    return;
+  }
+  bindEvents();
+  bindDrafts();
+  $('#app').inert = false;
+  scheduleAnalyze(40, true);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -1,0 +1,35 @@
+.grid-scroll { overflow: auto; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+#schedule-grid {
+  border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%;
+  min-width: calc(var(--day-w) + 48 * var(--cell-w) + var(--total-w));
+  text-align: center; font: 600 13px var(--font-num); user-select: none;
+}
+#schedule-grid :is(td,th) { padding: 0; border-bottom: 1px solid var(--line); }
+#schedule-grid th, .daily-total { background: var(--paper); color: var(--muted); position: sticky; z-index: 1; }
+#schedule-grid thead th { z-index: 2; top: 0; }
+.hour-head, .half-head:nth-child(even), .day-head, .corner { border-right: 1px solid var(--line-strong); }
+.hour-head { height: var(--hour-h); }
+#schedule-grid .half-head { top: var(--hour-h); font-weight: 400; font-size: 10px; height: var(--half-h); }
+.corner, .day-head { width: var(--day-w); left: 0; font-family: var(--font-body); font-size: 12px; }
+.corner small { font-size: 10px; margin-left: 4px; }
+.daily-total { right: 0; width: var(--total-w); font-size: 12px; }
+#schedule-grid thead :is(.corner,.daily-total) { z-index: 3; font-family: var(--font-body); }
+.day-inner { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.dnum { color: var(--ink); font: 700 13px var(--font-num); }
+.dow { font-size: 11px; font-weight: 400; }
+.dflag { width: 12px; border-radius: 3px; color: var(--card); background: var(--red); font: bold 11px/14px var(--font-num); }
+#schedule-grid .row-bad .day-head { background: var(--red-bg); box-shadow: inset 3px 0 var(--red); }
+.row-bad :is(.dnum,.dow) { color: var(--red); }
+.cell { cursor: crosshair; height: var(--row-h); border-right: 1px solid var(--line); }
+.slot-odd { border-right-color: var(--line-strong); }
+.cell.v { background: var(--work-bg); color: var(--work-ink); border-right-color: #1176652b; }
+.cell.x { background: var(--extra-bg); color: var(--extra-ink); border-right-color: #5667dc38; }
+.bars :is(.v+.v,.x+.x) { color: transparent; }
+.bars .cell:is(.v,.x) { border-right: 0; background-clip: content-box; }
+.bars #schedule-grid .cell { padding-block: 3px; }
+#schedule-grid th.guided, #schedule-grid tr.guided .day-head, #schedule-grid tr.guided .daily-total { background: var(--work-bg); color: var(--work-ink); }
+.cell.guided:not(.v,.x), .guided .cell:not(.v,.x) { background-color: var(--paper); }
+.cell.in-stroke { box-shadow: inset 0 2px var(--accent), inset 0 -2px var(--accent); }
+.cell:focus, .cell:hover { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cell.window-cell { animation: window-flash .36s ease-out; box-shadow: inset 0 2px #cd8935, inset 0 -2px #cd8935; }
+#schedule-grid .row-focus .day-head { background: var(--gold-bg); }

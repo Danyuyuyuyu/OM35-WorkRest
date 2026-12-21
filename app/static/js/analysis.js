@@ -4,41 +4,33 @@ import { state } from './core/store.js';
 import { deepClone, showToast } from './core/dom.js';
 import { analyzeSnapshot } from './core/api.js';
 import { invalidateAnalysis, visibleViolations } from './analysis-state.js';
-import { refreshAnalysisUI, selectCrew } from './views/refresh.js';
-import { updateStatus } from './views/summary.js';
+import { renderAll, refreshAnalysisUI, selectCrew } from './views/refresh.js';
+
+import { queueSave } from './features/drafts.js';
 
 let analyzeTimer = null;
 
-/* One place for every data edit: marks dirty, advances the version and
-   invalidates the previous judgement. Options.dirty=false is used when
-   replacing the whole dataset with a clean sample. */
-export function markEdited(options) {
-  const opts = options || {};
-  state.dirty = opts.dirty === undefined ? true : !!opts.dirty;
+/* All synchronous data mutations commit here. A stroke invalidates the
+   result once, then waits for pointer release before starting the timer. */
+export function commitEdit({ full = false, dirty = true, autoPick = false, hold = false } = {}) {
+  queueSave(hold);
+  state.dirty = dirty;
   state.exportedAt = null;
   state.editVersion += 1;
-  state.autoPick = false;
-  return invalidateAnalysis();
+  state.autoPick = autoPick;
+  scheduleAnalyze(hold ? null : full ? 30 : 260, full);
 }
 
-export function touch() {
-  const hadJudgement = markEdited();
-  updateStatus();
-  if (hadJudgement) refreshAnalysisUI();
-}
-
-export function scheduleAnalyze(delay) {
+export function scheduleAnalyze(delay = 260, full = false) {
   if (!state.data) return;
   window.clearTimeout(analyzeTimer);
-  state.analysisSeq += 1;
+  const entering = !state.analyzing;
+  invalidateAnalysis();
   state.analyzing = true;
-  state.analysisError = null;
-  state.analysis = null;
-  state.analysisVersion = -1;
-  state.lastAnalyzeAt = null;
-  refreshAnalysisUI();
+  if (full) renderAll();
+  else if (entering) refreshAnalysisUI();
   const seq = state.analysisSeq;
-  analyzeTimer = window.setTimeout(() => { runAnalyze(seq); }, delay === undefined ? 260 : delay);
+  if (delay !== null) analyzeTimer = window.setTimeout(() => runAnalyze(seq), delay);
 }
 
 export async function runAnalyze(seq) {
@@ -68,11 +60,7 @@ export async function runAnalyze(seq) {
     // On first load, "本页" should open on a person who actually has a finding.
     selectCrew(firstViolator);
   } else {
-    afterAnalysis();
+    refreshAnalysisUI();
   }
   if (!result.ok) showToast('检查失败：' + result.error, 'error', 5600);
-}
-
-export function afterAnalysis() {
-  refreshAnalysisUI();
 }

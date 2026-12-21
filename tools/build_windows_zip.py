@@ -59,6 +59,9 @@ def stage_package() -> None:
             "请按 README「重新生成 Windows 包」准备 Python 3.12 embeddable + "
             "openpyxl/et_xmlfile/Pillow 后再运行本脚本。"
         )
+    for name in ("sqlite3.dll", "_sqlite3.pyd"):
+        if not (RUNTIME_SRC / name).is_file():
+            _fail(f"缺少本机草稿依赖 {name}")
     for name in DOCS:
         if not (ROOT / name).is_file():
             _fail(f"缺少发布文档 {name}")
@@ -73,7 +76,7 @@ def stage_package() -> None:
     _copy_tree(
         ROOT / "app",
         STAGE / "app",
-        {"__pycache__", "*.pyc", ".DS_Store"},
+        {"__pycache__", "*.pyc", ".DS_Store", "*.sqlite3*"},
     )
     _copy_tree(ROOT / "docs", STAGE / "docs", {"__pycache__", "*.pyc", ".DS_Store"})
 

@@ -59,7 +59,7 @@ export function updateStatus() {
   if (state.exporting) { cls = 'is-busy'; text = '正在生成 Excel…'; }
   else if (state.analyzing) { cls = 'is-busy'; text = '检查中…'; }
   else if (state.analysisError) { cls = 'is-error'; text = '检查失败 · 请修改后重试'; }
-  else if (state.dirty) { cls = 'is-dirty'; text = '本地编辑中 · 尚未导出'; }
+  else if (state.dirty) { cls = 'is-dirty'; text = '本次尚未导出'; }
   else if (state.exportedAt) { cls = 'is-ok'; text = '已导出 · ' + timeHM(state.exportedAt); }
   if (cls) box.classList.add(cls);
   if (textEl) textEl.textContent = text;

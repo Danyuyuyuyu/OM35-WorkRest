@@ -51,3 +51,19 @@ export async function exportSnapshot(snapshot) {
   if (!res.ok) throw new Error(await errorMessage(res));
   return { blob: await res.blob(), filenameHeader: res.headers.get('X-Export-Filename') };
 }
+
+export async function requestDraft(payload) {
+  const body = JSON.stringify(payload);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch('/api/draft', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OM35-Draft': '1' },
+      body, signal: controller.signal, keepalive: body.length < 20000
+    });
+    if (!response.ok) throw new Error(await errorMessage(response));
+    return (await response.json()).draft;
+  } finally {
+    clearTimeout(timer);
+  }
+}

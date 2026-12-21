@@ -1,0 +1,15 @@
+/* ============================== ANIMATIONS ============================== */
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes window-flash {
+  from { box-shadow: inset 0 0 0 20px #ebb65d99; }
+  to { box-shadow: inset 0 2px #cd8935, inset 0 -2px #cd8935; }
+}
+@keyframes flag-in { from { opacity: .3; transform: scale(.8); } }
+@keyframes dialog-in { from { opacity: 0; transform: scale(.98); } }
+@keyframes shade-in { from { opacity: 0; } }
+dialog.modal[open] { animation: dialog-in .18s ease-out; }
+dialog.modal[open]::backdrop { animation: shade-in .18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

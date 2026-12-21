@@ -36,14 +36,11 @@ export function resultFor(index) {
   if (!analysis || !Array.isArray(analysis.crew)) return null;
   return analysis.crew[index] || null;
 }
-/* Drops the old judgement immediately; returns true when there was one to
-   repaint (so callers can refresh dependent views). */
+/* Invalidate both the result and any outstanding request. */
 export function invalidateAnalysis() {
-  const hadJudgement = state.analysis !== null || state.analysisError !== null || state.analysisVersion !== -1;
   state.analysis = null;
   state.analysisError = null;
   state.analysisVersion = -1;
   state.lastAnalyzeAt = null;
   state.analysisSeq += 1;
-  return hadJudgement;
 }

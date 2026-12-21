@@ -26,6 +26,7 @@ export function populateRankDatalist() {
 export function syncHeaderInputs() {
   if (!state.data) return;
   const ship = state.data.ship || {};
+  $('#ship-label').textContent = ship.name || '填写船名';
   $('#ship-name').value = ship.name || '';
   $('#ship-imo').value = ship.imo || '';
   $('#ship-flag').value = ship.flag || '';

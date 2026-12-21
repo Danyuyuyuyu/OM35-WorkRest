@@ -1,33 +1,60 @@
 /* Roster list and brush toolbar views. */
-import { $, $$, esc } from '../core/dom.js';
-import { state } from '../core/store.js';
+import { $, $$, prefersReducedMotion } from '../core/dom.js';
+import { canRestore } from '../core/history.js';
+import { state, crew } from '../core/store.js';
 import { resultFor, visibleViolations } from '../analysis-state.js';
 import { rankAbbr } from '../domain/roster.js';
+
+function setText(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
 
 export function renderRoster() {
   const list = $('#roster-list');
   if (!list || !state.data) return;
-  const scrollTop = list.scrollTop;
-  let html = '';
+  $('#crew-count').textContent = state.data.crew.length;
+  const previous = $('.roster-item.active', list);
+  const oldRect = previous && previous !== list.children[state.selected] ? previous.getBoundingClientRect() : null;
+  while (list.children.length > state.data.crew.length) list.lastElementChild.remove();
   state.data.crew.forEach((c, i) => {
+    let item = list.children[i];
+    if (!item) {
+      item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'roster-item';
+      item.dataset.index = i;
+      item.innerHTML = '<span class="roster-avatar"></span><span class="roster-text"><span class="r-name"></span><span class="r-sub"></span></span><span class="roster-badge"></span>';
+      list.append(item);
+    }
+    setText($('.roster-avatar', item), rankAbbr(c.rank, c.sheet));
+    setText($('.r-name', item), c.name);
+    setText($('.r-sub', item), c.rank + (c.watchkeeper ? ' · 值班' : ' · 不值班'));
+    item.title = '切换至 ' + c.name + '（WatchKeeper 仅显示，不参与检查）';
+    item.classList.toggle('active', i === state.selected);
+    item.setAttribute('aria-current', String(i === state.selected));
     const res = resultFor(i);
-    let badge;
-    if (state.analysisError) badge = '<span class="roster-badge pending" title="检查失败，未给出结论">!</span>';
-    else if (state.analyzing || !state.analysis || !res) badge = '<span class="roster-badge pending" title="检查中，尚未出结果">…</span>';
-    else if (visibleViolations(res.violations).length) { const n = visibleViolations(res.violations).length; badge = `<span class="roster-badge bad" title="${n} 项违规">${n}</span>`; }
-    else badge = '<span class="roster-badge ok" title="本页未检出违规（仅内置规则自动检查）">✓</span>';
-    const active = i === state.selected;
-    html += `<button type="button" class="roster-item${active ? ' active' : ''}" data-index="${i}" title="切换至 ${esc(c.name)}（WatchKeeper 仅显示，不参与检查）" aria-current="${active ? 'true' : 'false'}">
-        <span class="roster-avatar">${esc(rankAbbr(c.rank, c.sheet))}</span>
-        <span class="roster-text">
-          <span class="r-name">${esc(c.name)}</span>
-          <span class="r-sub">${esc(c.rank)}${c.watchkeeper ? ' · 值班' : ' · 不值班'}</span>
-        </span>
-        ${badge}
-      </button>`;
+    const count = visibleViolations(res?.violations).length;
+    const badge = $('.roster-badge', item);
+    badge.className = 'roster-badge ' + (!res ? 'pending' : count ? 'bad' : 'ok');
+    setText(badge, !res ? (state.analysisError ? '!' : '…') : count ? String(count) : '✓');
+    badge.title = state.analysisError ? '检查失败' : !res ? '检查中' : count ? count + ' 项违规' : '本页未检出违规（仅内置规则自动检查）';
   });
-  list.innerHTML = html;
-  list.scrollTop = scrollTop;
+  const active = list.children[state.selected];
+  if (active && previous !== active) {
+    const box = list.getBoundingClientRect();
+    const r = active.getBoundingClientRect();
+    if (r.left < box.left) list.scrollLeft += r.left - box.left - 3;
+    else if (r.right > box.right) list.scrollLeft += r.right - box.right + 3;
+    if (r.top < box.top) list.scrollTop += r.top - box.top - 3;
+    else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom + 3;
+    if (oldRect && !prefersReducedMotion()) {
+      const dx = oldRect.left - r.left, dy = oldRect.top - r.top;
+      if (Math.abs(dx) < box.width && Math.abs(dy) < box.height) {
+        active.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
+          { duration: 160, easing: 'ease-out', pseudoElement: '::before' });
+      }
+    }
+  }
   const addBtn = $('#btn-add-crew');
   if (addBtn) {
     const full = state.data.crew.length >= 80;
@@ -37,6 +64,7 @@ export function renderRoster() {
 }
 
 export function renderToolbar() {
+  renderHistory();
   $$('.brush-btn').forEach((btn) => {
     const active = btn.getAttribute('data-brush') === state.brush;
     btn.classList.toggle('active', active);
@@ -44,7 +72,12 @@ export function renderToolbar() {
   });
 }
 export function setBrush(brush) {
-  if (['V', 'X', '0'].indexOf(brush) < 0) return;
+  if (state.brush === brush || !['V', 'X', '0'].includes(brush)) return;
   state.brush = brush;
   renderToolbar();
+}
+
+export function renderHistory() {
+  $('#btn-undo').disabled = !canRestore(crew(), 'undo');
+  $('#btn-redo').disabled = !canRestore(crew(), 'redo');
 }

@@ -2,7 +2,7 @@
 import { $, $$, esc, PAD, showToast } from '../core/dom.js';
 import { state, crew } from '../core/store.js';
 import { daysInMonth, weekdayOf } from '../core/date.js';
-import { touch, scheduleAnalyze } from '../analysis.js';
+import { commitEdit } from '../analysis.js';
 
 export function openRemarksModal() {
   if (!state.data) return;
@@ -34,8 +34,7 @@ export function submitRemarks(e) {
     if (val) map[String(inp.dataset.day)] = val;
   });
   c.remarks = map;
-  touch();
-  scheduleAnalyze();
+  commitEdit();
   $('#remarks-dialog').close();
   showToast('备注已保存；导出 Excel 时会写入 Remark 栏。', 'ok', 3000);
 }

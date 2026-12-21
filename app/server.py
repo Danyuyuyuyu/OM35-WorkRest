@@ -2,7 +2,7 @@
 
 Run with ``python app/server.py`` (or ``--no-browser`` for testing).  The
 server only listens on 127.0.0.1 and serves a small offline browser UI plus
-three JSON/download endpoints.  No network access is required at runtime.
+local JSON/download endpoints.  No network access is required at runtime.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.checker import ValidationError, check_all, load_sample, normalize_state  # noqa: E402
+from app.drafts import Conflict, DEFAULT_PATH, draft_request  # noqa: E402
 from app.constants import LIMITS, RANKS, RULES  # noqa: E402
 from app.page1 import default_page1  # noqa: E402
 from app.workbook import WorkbookError, build_workbook, export_filename  # noqa: E402
@@ -32,6 +33,7 @@ STATIC_DIR = ROOT / "app" / "static"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_BODY = 8 * 1024 * 1024
+DRAFT_PATH = DEFAULT_PATH
 LOG_PATH = ROOT / "app.log"
 
 JS_MIME = "application/javascript; charset=utf-8"
@@ -49,10 +51,13 @@ JS_MODULES = (
     "core/date.js",
     "core/dom.js",
     "core/store.js",
+    "core/history.js",
     "domain/page1.js",
     "domain/roster.js",
     "features/crew.js",
     "features/dataset.js",
+    "features/drafts.js",
+    "features/display.js",
     "features/export.js",
     "features/grid-input.js",
     "features/page1.js",
@@ -65,10 +70,12 @@ JS_MODULES = (
     "views/roster.js",
     "views/summary.js",
 )
+CSS_FILES = ("components", "grid", "dialogs", "responsive", "motion")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    **{f"/css/{name}.css": (f"css/{name}.css", "text/css; charset=utf-8") for name in CSS_FILES},
     **{"/js/" + rel: ("js/" + rel, JS_MIME) for rel in JS_MODULES},
 }
 
@@ -91,13 +98,13 @@ def build_bootstrap() -> dict:
         "rules": RULES,
         "limits": LIMITS,
         "page1": default_page1(),
-        "version": "2.1.0",
+        "version": "2.3.0",
         "today": {"year": datetime.now().year, "month": datetime.now().month},
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OM35Checker/2.1"
+    server_version = "OM35Checker/2.3"
     protocol_version = "HTTP/1.1"
 
     # -- helpers ---------------------------------------------------------
@@ -155,6 +162,27 @@ class Handler(BaseHTTPRequestHandler):
         if BOOTSTRAP is None:
             BOOTSTRAP = build_bootstrap()
         self._send_json(200, BOOTSTRAP)
+
+    def _api_draft(self) -> None:
+        host = self.headers.get("Host")
+        port = self.server.server_port
+        if (host not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                or self.headers.get("Origin", f"http://{host}") != f"http://{host}"
+                or self.headers.get_content_type() != "application/json"
+                or self.headers.get("X-OM35-Draft") != "1"):
+            self.close_connection = True
+            self._send_json(403, {"error": "仅允许本机程序访问草稿"})
+            return
+        try:
+            result = draft_request(DRAFT_PATH, self._read_json())
+        except ValidationError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except Conflict as exc:
+            self._send_json(409, {"error": str(exc)})
+        except Exception:
+            self._send_json(500, {"error": "本地草稿读写失败，请检查磁盘空间和账户权限。"})
+        else:
+            self._send_json(200, {"draft": result})
 
     def _api_analyze(self) -> None:
         try:
@@ -235,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
+        if path == "/api/draft":
+            self._api_draft()
+            return
         if path == "/api/analyze":
             self._api_analyze()
             return
