@@ -89,7 +89,7 @@
               <div class="crew-title-line">
                 <h2 id="crew-name">—</h2>
                 <span id="crew-rank" class="rank-tag">—</span>
-                <span id="crew-violation-chip" class="chip chip-pending">检查中…</span>
+                <button id="crew-violation-chip" type="button" class="chip chip-pending" aria-controls="reasons-panel" title="查看本页违规原因">检查中…</button>
               </div>
               <p class="crew-sub">
                 <span id="crew-sheet">工作表：—</span>
@@ -157,12 +157,12 @@
                 <select id="reasons-rule-filter" aria-label="按规则筛选违规原因"><option value="all">全部规则</option></select>
               </label>
               <div class="segmented" role="tablist" aria-label="原因筛选">
-                <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab">本页 <span id="reason-count-selected">0</span></button>
-                <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab">全部人员 <span id="reason-count-all">0</span></button>
+                <button type="button" id="reasons-filter-selected" class="seg-btn" data-filter="selected" role="tab" aria-selected="true" aria-controls="reasons-body" tabindex="0">本页 <span id="reason-count-selected">0</span></button>
+                <button type="button" id="reasons-filter-all" class="seg-btn" data-filter="all" role="tab" aria-selected="false" aria-controls="reasons-body" tabindex="-1">全部人员 <span id="reason-count-all">0</span></button>
               </div>
             </div>
           </div>
-          <div id="reasons-body" class="reasons-body">
+          <div id="reasons-body" class="reasons-body" role="tabpanel" aria-labelledby="reasons-filter-selected" tabindex="0">
             <div class="empty-state"><div class="empty-icon">…</div><h4>正在检查</h4><p>稍候，正在按内置规则 R1、R2、R4、R5 检查当前数据。</p></div>
           </div>
           <div class="reasons-foot" id="reasons-foot">
@@ -189,7 +189,7 @@
     </div>
   </div>
 
-  <dialog id="crew-dialog" class="modal">
+  <dialog id="crew-dialog" class="modal" aria-labelledby="crew-dialog-title">
     <form id="crew-form" class="modal-form" novalidate>
       <header class="modal-head">
         <div>
@@ -234,7 +234,7 @@
     </form>
   </dialog>
 
-  <dialog id="remarks-dialog" class="modal modal-wide">
+  <dialog id="remarks-dialog" class="modal modal-wide" aria-labelledby="remarks-title">
     <form id="remarks-form" class="modal-form" novalidate>
       <header class="modal-head">
         <div>
@@ -256,7 +256,7 @@
     </form>
   </dialog>
 
-  <dialog id="page1-dialog" class="modal modal-wide modal-page1">
+  <dialog id="page1-dialog" class="modal modal-wide modal-page1" aria-labelledby="page1-title">
     <form id="page1-form" class="modal-form" novalidate>
       <header class="modal-head">
         <div>
@@ -277,6 +277,11 @@
           </div>
           <p class="page1-prefill-note">预填会把每位匹配人员<strong>整月</strong>的 V/X 覆盖为所选排班：工作时段填 <b>V</b>，其余时段留空为休息；保留姓名、职位、工作表与备注。若目标已有 V/X 或备注，会先请你确认（备注保留、不会被修改）。</p>
           <p class="page1-ab-note">通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。其他未匹配到 PAGE 1 的职位会跳过并提示。</p>
+          <div class="page1-prefill-actions" role="group" aria-label="按 PAGE 1 生成当前 V/X">
+            <span class="prefill-actions-label">生成并覆盖当前 V/X：</span>
+            <button type="button" id="page1-prefill-current" class="btn btn-small btn-outline">预填当前人员</button>
+            <button type="button" id="page1-prefill-all" class="btn btn-small btn-outline">预填全部人员</button>
+          </div>
         </div>
         <div id="page1-error" class="form-error" hidden></div>
         <div class="page1-table-wrap" id="page1-table-wrap">
@@ -293,20 +298,18 @@
             <tbody id="page1-rows"></tbody>
           </table>
         </div>
-        <p class="page1-foot-hint">合计按 30 分钟槽并集实时计算：工作小时 = 实际工作槽数 × 0.5，休息 = 24 − 工作；空白时段为休息。每格仅作预览，保存时会规范化输入。</p>
+        <p class="page1-foot-hint"><strong id="page1-row-count-note">共 20 个职位，表内可上下滚动查看全部。</strong> 合计按 30 分钟槽并集实时计算：工作小时 = 实际工作槽数 × 0.5，休息 = 24 − 工作；空白时段为休息。每格仅作预览，保存时会规范化输入。</p>
       </div>
       <footer class="modal-foot page1-foot">
         <button type="button" id="page1-reset" class="btn btn-small btn-outline">恢复默认</button>
         <span class="spacer"></span>
-        <button type="button" id="page1-prefill-current" class="btn btn-small btn-outline">预填当前人员</button>
-        <button type="button" id="page1-prefill-all" class="btn btn-small btn-outline">预填全部人员</button>
         <button type="button" class="btn btn-outline" data-close>取消</button>
         <button type="submit" id="page1-save" class="btn btn-primary">保存设置</button>
       </footer>
     </form>
   </dialog>
 
-  <dialog id="rules-dialog" class="modal modal-wide">
+  <dialog id="rules-dialog" class="modal modal-wide" aria-labelledby="rules-title">
     <div class="modal-form">
       <header class="modal-head">
         <div>
@@ -323,6 +326,6 @@
     </div>
   </dialog>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>

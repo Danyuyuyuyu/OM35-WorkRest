@@ -1,0 +1,39 @@
+/* Header fields: ship/month selects, rank datalist and sync helpers. */
+import { $, esc } from '../core/dom.js';
+import { state, boot } from '../core/store.js';
+
+export function fillYearOptions() {
+  const sampleYear = Number(boot.sample.year) || new Date().getFullYear();
+  const nowYear = new Date().getFullYear();
+  const minYear = Math.min(2020, sampleYear, nowYear);
+  const maxYear = Math.max(2035, sampleYear, nowYear);
+  const sel = $('#year');
+  let html = '';
+  for (let y = minYear; y <= maxYear; y += 1) html += `<option value="${y}">${y} 年</option>`;
+  sel.innerHTML = html;
+}
+export function fillMonthOptions() {
+  const sel = $('#month');
+  let html = '';
+  for (let m = 1; m <= 12; m += 1) html += `<option value="${m}">${m} 月</option>`;
+  sel.innerHTML = html;
+}
+export function populateRankDatalist() {
+  const list = $('#rank-list');
+  if (!list || !boot) return;
+  list.innerHTML = (boot.ranks || []).map((r) => `<option value="${esc(r.label)}"></option>`).join('');
+}
+export function syncHeaderInputs() {
+  if (!state.data) return;
+  const ship = state.data.ship || {};
+  $('#ship-name').value = ship.name || '';
+  $('#ship-imo').value = ship.imo || '';
+  $('#ship-flag').value = ship.flag || '';
+  $('#year').value = String(state.data.year);
+  $('#month').value = String(state.data.month);
+}
+export function syncMonthSelects() {
+  if (!state.data) return;
+  $('#year').value = String(state.data.year);
+  $('#month').value = String(state.data.month);
+}

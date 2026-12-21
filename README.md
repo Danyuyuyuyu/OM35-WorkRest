@@ -49,7 +49,7 @@
 5. **查看检查结果**：
    - 顶部汇总显示全部违规项数、涉及人数；左侧每个人有违规数字角标（合规为 ✓、检查中为 …、分析失败为 !，不会保留过期的旧结论）；
    - 当前人员如有违规，其日期行在网格中显示红色，右侧显示“本页 N 项违规 · 查看原因”；
-   - 下方“违规原因”逐条列出规则、发生日期、实际值/门槛和具体窗口；可切换“本页 / 全部人员”；点击原因卡片可跳到对应人员并定位到日期行；
+   - 下方“违规原因”逐条列出规则、发生日期、实际值/门槛和具体窗口；**默认显示当前人员的“本页”**，首次检查会自动定位到第一位有违规的人员，也可切换“全部人员”；点击原因卡片或在其上按 Enter 可跳到对应人员并定位到日期行；
    - 修改数据后旧结果会立即失效并重新检查；检查中不会把上一轮结果当作当前结果。具体判定口径见第 4 节。
 6. **导出 Excel**：等待检查完成后，点右上角“导出 Excel”。浏览器下载 `OM35_工时检查_2026-11_船名.xlsx`（年份/月份/船名按当前输入生成）。检查中、分析失败或导出中按钮会禁用/拦下导出，避免导出未验证数据。导出包含当前 PAGE 1 排班；用 Excel 打开即可（见第 6 节）。
 
@@ -59,6 +59,7 @@
 - 切换年份/月份会清空所有人的 V/X；仅当当前已有 V/X 或备注时才弹出确认，否则直接切换。人员、船舶信息与 PAGE 1 排班设置保留；备注只保留仍在新月份天数内的条目（超出新月份天数的删除）。
 - “清空工时”只清 V/X，保留人员、船舶信息与备注；“载入示例”会覆盖当前全部编辑并恢复样例数据与模板默认排班。
 - PAGE 1 预填不是自动同步：保存排班或切换人员不会自动改写 V/X（切换年月会按前述规则确认后清空）；每次预填会先保存弹窗中的 PAGE 1 设置，再覆盖目标人员整月 V/X（有内容时先确认），备注保持不变。预填后修改 PAGE 1 排班不会自动更新已有的 V/X，需重新预填（会再次确认）；手工修改 V/X 后检查会按最新 V/X 重跑。
+- 弹窗中修改了尚未保存的内容时，按 Esc、点遮罩或“取消”会先确认是否放弃；保存成功、预填或删除等程序性关闭不弹确认。所有弹窗均支持键盘操作。
 - 这些行为是按“先不做保存/历史/导入”的要求设计的；若后续需要自动恢复草稿、导入原表或保存月度历史，可在此基础上增加。
 
 ---
@@ -77,7 +78,7 @@
 | 违规原因 | 每条含规则代码、日期、标题、完整窗口/数值及门槛；可按本页/全部筛选；点击可跳转。 |
 | 规则说明 | 由后端规则常量生成的完整判定口径、边界说明与免责声明；仅含 R1/R2/R4/R5，不再有已删除的 R3 或旧版 A–E/“最长两段”口径。 |
 
-> 仓库 `docs/screenshots/` 下为 v2.1.0 实际运行界面截图（无头 Edge，内置样例数据）：总览、选中 J/O、规则说明弹窗、PAGE 1 排班/预填或编辑后待导出、导出成功。文字与规则以当前程序、本 README 和界面内规则弹窗为准。
+> 仓库 `docs/screenshots/` 下为当前 v2.1.0 实际运行界面截图（无头 Edge，1440×1000，内置样例数据）：总览（选中 CHEN QIANG）、默认选中违规人 J/O DENG ZHIGUO、规则说明弹窗、PAGE 1 排班设置、导出成功。文字与规则以当前程序、本 README 和界面内规则弹窗为准。
 
 ### 3.1 PAGE 1 排班编辑与预填（v2.1）
 
@@ -232,25 +233,48 @@ app/
   checker.py          # 状态校验 + R1/R2/R4/R5 滚动窗口/完整休息段检查（唯一判定源）
   page1.py            # PAGE 1 排班规范解析/校验、默认 20 行排班与工时换算
   workbook.py         # 以模板做 OOXML 零件级替换生成 xlsx（stdlib zipfile/ElementTree）
-  server.py           # 本地 HTTP 服务、JSON API、静态文件、导出下载
+  server.py           # 本地 HTTP 服务、JSON API、静态文件白名单、导出下载
   stop.py             # Stop-OM35.bat 调用的本地停止脚本
   assets/
     template.xlsx     # 由原表转换的版式模板（含 PAGE1/PAGE3 与 14 张人员表样式）
     sample.json       # 原表示例数据（14 人，2026-11，整月 V/X）
   static/
-    index.html, style.css, app.js   # 离线单页界面（无外部 CDN/字体/依赖）
+    index.html        # 离线单页骨架（无外部 CDN/字体/依赖）
+    style.css         # 设计 token、布局、组件、桌面断点与 reduced-motion
+    js/               # 原生 ES modules，入口 app.js；无框架、无打包器
+      app.js          # 入口：bootstrap → 装载状态 → bindEvents → renderAll → 首次检查
+      events.js       # 统一 DOM 事件接线、弹窗未保存确认、全局快捷键
+      analysis.js     # 编辑版本、防抖检查、请求竞态守卫、结果刷新
+      analysis-state.js # 分析 freshness 判定、可见违规筛选与计数
+      rulebook.js     # 规则说明弹窗（R1/R2/R4/R5 动态限值与口径文案）
+      core/
+        dom.js        # $ / $$、转义、toast、fatal、reduced-motion 辅助
+        store.js      # 单一内存 state 与 boot 数据
+        date.js       # 当月天数 / 星期辅助
+        api.js        # bootstrap、analyze、export 三个 API 的 fetch 封装
+      domain/
+        roster.js     # 人员校验、职位缩写、工作表命名等纯逻辑
+        page1.js      # PAGE 1 排班语法解析/格式化/工时换算与默认行
+      views/
+        header.js, roster.js, crew.js, grid.js, reasons.js, summary.js, refresh.js
+                      # 分块渲染、焦点/滚动与整页刷新；refresh 汇总 selectCrew / renderAll
+      features/
+        crew.js, remarks.js, page1.js, dataset.js, export.js, grid-input.js
+                      # 人员增删改、逐日备注、PAGE 1、切月/示例/清空、导出、网格画笔与键盘
 reference/
   OM35-original-sample.xls   # 用户提供的原始文件（只读参考，不参与运行）
 tests/
   test_checker.py     # R1/R2/R4/R5 阈值、窗口边界、完整段/间隔、聚合、校验等
   test_page1.py       # 排班语法、20 行校验、默认值与非法输入
   test_workbook.py    # 模板保真、PAGE1 写入、数据格替换、动态人员表与文件名
-  test_server.py      # HTTP API、bootstrap/version/page1、分析、导出、shutdown 等
+  test_server.py      # HTTP API、bootstrap/version/page1、分析、导出、shutdown、静态白名单与路径穿越等
 tools/
   extract_sample.py       # 从原表提取 sample.json 的脚本
   build_windows_zip.py    # 打包 Windows ZIP（运行时已备在 build/win/stage）
 docs/screenshots/         # v2.1.0 实际运行界面截图（无头 Edge，样例数据）
 ```
+
+离线前端不引入框架或打包器：`index.html` 通过 `<script type="module" src="/js/app.js"></script>` 加载原生 ES modules。`app/server.py` 的 `JS_MODULES` 白名单显式登记 24 个模块，`STATIC_FILES` 只映射 `/`、`/index.html`、`/style.css` 与这些 `/js/...` 路径（旧的 `/app.js` 已移除）；未知路径与路径穿越均返回 404。**新增、重命名或删除前端模块时，需同步更新 `JS_MODULES`、`tests/test_server.py` 中的模块清单与本节说明。**
 
 运行环境（开发/测试）：Python 3.12、openpyxl 3.1.5（仅在测试中读回导出件做断言）、Pillow 12.3.0。生产导出 `workbook.py` 与排班解析 `page1.py` 只用标准库；PAGE 1 默认值由 `page1.py` 读取模板生成（测试校验）。Windows 包内 `runtime/` 为 Python 3.12.10 embeddable + 同样的依赖。
 
@@ -266,21 +290,26 @@ docs/screenshots/         # v2.1.0 实际运行界面截图（无头 Edge，样�
 python3 -m unittest discover -s tests -v
 ```
 
-本次 v2.1.0（2026-12-20，macOS）全量结果：
+本次 v2.1.0（2026-12-20，macOS；前端重构与视觉修订后的最终版）全量结果：
 
 ```text
-Ran 102 tests in 27.713s
+Ran 103 tests in 26.955s
 OK
 ```
 
 - `tests/test_checker.py`（44 项）：v2.1 规则目录/阈值/统计字段、R1/R2 阈值与相等边界、并列最早锚点、跨午夜、R4 完整休息段（含跨窗完整段与 30 分钟工作拆段）、R5 14/14.5 小时间隔与排序/月界、全休/全工作日、样例单 R4、随机排班对照 oracle、状态与字段校验。
 - `tests/test_page1.py`（14 项）：20 行职位/值班标志与模板默认值、HHMM/HH:MM/分隔符/午夜半开区间、工时计算、非法格式/范围/重叠/超 12 段、输入不被改动与错误定位。
 - `tests/test_workbook.py`（27 项）：模板哈希不变、ZIP 零件与关系完整性、公式/条件格式/保护/打印/绘图保留、PAGE 1 仅改变化格、样例数据与 131 条公式无缓存、2 月末清尾/12 月 31 日/XML 转义、1/13/80 人克隆、导出文件名与确定性。
-- `tests/test_server.py`（17 项）：health/静态资源/bootstrap、样例与各类违规分析、中文 400 错误、page1 携带但不影响判定、导出往返、非法输入、已有实例检测与 shutdown。
+- `tests/test_server.py`（18 项）：health/静态资源/bootstrap、样例与各类违规分析、中文 400 错误、page1 携带但不影响判定、导出往返、非法输入、已有实例检测与 shutdown；另有静态资源白名单校验（24 个 JS 模块均 200 且 MIME 为 `application/javascript`，旧 `/app.js`、未知 `/js/...` 与原始路径穿越请求均 404）。
 
-浏览器界面验证（2026-12-20，最终版 `app/static/` 三文件）：用 Node + `playwright-core` 启动无头 Microsoft Edge，对运行中的 `http://127.0.0.1:8765/` 执行自写脚本（脚本与临时截图在 `/private/tmp`，不随仓库分发）。前端自测：桌面 69/69、390×844 移动端 12/12、既有操作回归 10/10；三组均 `console error → 0`、`pageerror → 0`，`node --check app/static/app.js` 通过。
+浏览器界面验证（2026-12-20，最终版 `app/static/` 原生 ES modules + 桌面优先样式）：用 Node + `playwright-core` 启动无头 Microsoft Edge，对运行中的 `http://127.0.0.1:8765/` 执行自写脚本（脚本与临时截图在 `/private/tmp/om35-ui-audit.NzK1ct`，不随仓库分发）。`node --check` 对 24 个 JS 模块全部通过；四组端到端回归共 93/93 通过，均 `console error → 0`、`pageerror → 0`：
 
-最终集成版本复验（最终前后端 + 同一真实服务，1440×1000 无头 Edge）：51/51 项通过（初始总览与选中、规则弹窗、PAGE 1 默认值/非法输入拒绝/恢复默认/取消/编辑保存不改 V/X、延时分析期间 pending 清理、导出、`console error → 0`、`pageerror → 0`；报告 `/private/tmp/om35_final_e2e_report.json`）。复验还下载并核对两份实际导出：基线仅改 `B7/X7/AT7`；编辑 PAGE 1 后仅改 `B7/X7/AT7` 及 `K21/AY21/E22/AY22/W40/AZ40`，其余模板结构与样式保留、16 张工作表可由 openpyxl 打开。仅在 macOS 验证，**未在真实 Windows 11 实机运行**。
+- 交互/可访问性 30/30：默认本页原因与首次自动定位违规人 DENG ZHIGUO、原因卡 Enter/点击跳转及焦点管理、roving tabindex 与方向键、画笔快捷键、4 个 dialog 的 `aria-labelledby`、Esc/遮罩未保存确认、reduced-motion 下自动滚动、PAGE 1 提示与页脚在 1440×1000、1280×720、1024×768、900×700 均可见等。
+- PAGE 1 与预填 21/21：20 行默认值解析与合计、非法时间/超范围阻断与聚焦、合法值保存、预填当前/全部人员与覆盖确认、预填不误改他人 V/X 与备注、各视口弹窗布局。
+- 功能回归 28/28：导出文件名与内容（实际下载 `OM35_工时检查_2026-11_OM35_E2E_SHIP.xlsx` 并用 openpyxl 读回：16 张工作表、首 PAGE 1/尾 PAGE 3/第二 MASTER；PAGE 1 `K21=0900-1100`、`AY21=2h/22h`、`AZ21=8h/16h`，MASTER `B5` 与 `AM5` 正确）、导出期间再编辑的竞态提示、切月/载入示例/清空工时确认与清空、规则弹窗、全局快捷键、人员编辑/校验/删除、逐日备注保存。
+- 年份显示 14/14：1920、1600、1461、1460、1440、1366、1280、1161、1160、1024、900、681、680、390 宽视口下，年份 `2026 年`/月份 `11 月` 的完整文字均放得下（按实际字体测量并留 ≥6px 余量），自绘下拉箭头可见，顶栏保持预期行数且无横向溢出。
+
+视觉实测（1440×1000）：顶栏单行；`#grid-scroll` 可视高约 620px、同时完整显示约 22 行，整月余下 8 行纵向滚动且无横向溢出；1366×768、1280×800 下 48 个半小时列也可全部横向显示。1024×768 下改为单列布局（顶栏两行、名单横向滚动），网格不再裁切 19–23 时（需下滚页面到网格）。年份/月份下拉采用自绘箭头和自适应宽度（最小 94/74px），完整显示 `2026 年`/`11 月`；顶栏紧凑断点上移至 1460px（1440 下隐藏英文副标题、字段缩窄，仍保持单行），避免放宽年份后顶栏在 1401–1440 之间折行。字号与低对比文字已整体上调：`--muted` 加深、说明类文字多为 10.5–12.5px，`.half-head` 9px、`.hour-head` 10px；违规行改为浅红底 + 左红条/感叹号，不再覆盖 V 浅绿与 X 浅蓝底色。仅在 macOS 验证，**未在真实 Windows 11 实机运行**。
 
 ### 9.2 重新生成 Windows 包
 
@@ -302,7 +331,7 @@ python3 tools/build_windows_zip.py
 - 更换表格版式：替换 `app/assets/template.xlsx`，保留 PAGE 1 的 20 行岗位/排班列与人员表的样式/公式/条件格式/打印设置，并同步检查 `app/page1.py`、`app/workbook.py` 的页签名、单元格映射与动态克隆逻辑；`tests/test_workbook.py` 会校验模板保真。
 - 模板不可变：`app/assets/template.xlsx` 与 `app/assets/sample.json` 已纳入测试校验，不应被导出逻辑修改。
 - 重新提取示例：`python3 tools/extract_sample.py`（需要 `xlrd` 读取 `.xls`；仅开发时用）。
-- 修改规则：`app/constants.py` 的 `LIMITS`/`RULES` 与 `app/checker.py` 是唯一判定源；前端规则弹窗和限值取自 `/api/bootstrap`；改完运行测试并检查 `app/static/app.js` 的提示文案。仅改 PAGE 1 排班格式时改 `app/page1.py` 并补 `tests/test_page1.py`；PAGE 1 不参与判定。
+- 修改规则：`app/constants.py` 的 `LIMITS`/`RULES` 与 `app/checker.py` 是唯一判定源；前端规则弹窗的规则标题与限值取自 `/api/bootstrap`，R1/R2/R4/R5 的解释文字与版式在 `app/static/js/rulebook.js`；改完运行测试并检查该文件与界面提示文案。仅改 PAGE 1 排班格式时改 `app/page1.py`，同步 `app/static/js/domain/page1.js` 的解析/校验与 `app/static/js/features/page1.js` 的提示，并补 `tests/test_page1.py`；PAGE 1 不参与判定。
 
 ### 9.4 本地 API 与 v2.1 字段
 
@@ -322,7 +351,7 @@ python3 tools/build_windows_zip.py
 
 ## 11. 变更记录
 
-- **2.1.0（2026-12-20）**：删除 R3（24h 最多两段休息）及 `maxRestPeriods24`；R4 改为“与 24h 窗口相交的整月完整休息段最长 <6h”，R5 改为“整月相邻完整休息段之间的工作间隔 >14h”，不再裁剪跨窗休息段或把空白短休排除。新增 PAGE 1 排班编辑：20 个固定岗位、海上/在港两列、模板默认、格式校验；支持按排班预填当前/全部人员整月 V/X（工作槽 V、其余空白、覆盖前确认、保留备注、AB→AB1 兜底提示）；保存排班不改 V/X，检查器不读取排班。导出 PAGE 1 自动写入已编辑排班及 AY/AZ 合计，未改动格保持模板原样；API `bootstrap` 增加 `page1` 与 `version: 2.1.0`。样例 v2.1 结果为 1 条 R4（仅 J/O DENG ZHIGUO）、13 人合规；同步更新测试与说明。
+- **2.1.0（2026-12-20）**：删除 R3（24h 最多两段休息）及 `maxRestPeriods24`；R4 改为“与 24h 窗口相交的整月完整休息段最长 <6h”，R5 改为“整月相邻完整休息段之间的工作间隔 >14h”，不再裁剪跨窗休息段或把空白短休排除。新增 PAGE 1 排班编辑：20 个固定岗位、海上/在港两列、模板默认、格式校验；支持按排班预填当前/全部人员整月 V/X（工作槽 V、其余空白、覆盖前确认、保留备注、AB→AB1 兜底提示）；保存排班不改 V/X，检查器不读取排班。导出 PAGE 1 自动写入已编辑排班及 AY/AZ 合计，未改动格保持模板原样；API `bootstrap` 增加 `page1` 与 `version: 2.1.0`。样例 v2.1 结果为 1 条 R4（仅 J/O DENG ZHIGUO）、13 人合规；同步更新测试与说明。前端重写为原生 ES modules（24 个模块，无框架、无打包器，`server.py` 静态白名单同步更新）；违规原因默认显示当前人员“本页”，首次检查自动定位首位违规人；完成桌面键鼠优先的可读性/对比度、顶栏与 1024 布局、PAGE 1 与规则弹窗、未保存确认及键盘可访问性修订，并更新 `docs/screenshots/` 截图。修复年份下拉 `2026 年` 被原生箭头/固定宽度裁切的问题（自绘箭头、年份/月份自适应宽度，顶栏紧凑断点上移至 1460px）。
 - **2.0.0（2026-12-20）**：按休息制重写检查规则与前端动态展示，导出改为模板 OOXML 零件级保真替换并支持 1–80 人动态工作表。**历史版本：其 R3、旧 R4/R5 口径及示例结果已由 2.1.0 取代，不再适用。**
 - **1.1.0（2026-12-20）**：按用户要求移除上下船日期与“在船日期：xx–xx 日”显示，所有人员统一按所选月份整月填写、检查与导出；添加/编辑人员不再选择起止日，原部分在船人员的已有 V/X 仍按日期行保留；月内完整空白日按 24h 休息写入公式（去掉原 `=48` 空白保护），`BB` 7 天窗口不越月；同步更新测试、样例 JSON、说明文档、界面截图与 Windows 包。
 - **1.0.0（2026-12-19）**：首个可交付版本。30 分钟 V/X 网格、逐人独立工作表、A–E 检查、违规红行与原因列表、示例数据、导出原版式 xlsx、Windows x64 免安装包、64 项自动化测试。

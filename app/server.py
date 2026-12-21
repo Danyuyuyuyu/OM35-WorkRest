@@ -34,11 +34,42 @@ DEFAULT_PORT = 8765
 MAX_BODY = 8 * 1024 * 1024
 LOG_PATH = ROOT / "app.log"
 
+JS_MIME = "application/javascript; charset=utf-8"
+# Explicit allow-list: only these native ES modules are served. Keeping the
+# list in the server (instead of scanning app/static/js) means an unknown or
+# traversal-shaped path is a plain 404 and packaging cannot silently expose
+# extra files.
+JS_MODULES = (
+    "app.js",
+    "analysis-state.js",
+    "analysis.js",
+    "events.js",
+    "rulebook.js",
+    "core/api.js",
+    "core/date.js",
+    "core/dom.js",
+    "core/store.js",
+    "domain/page1.js",
+    "domain/roster.js",
+    "features/crew.js",
+    "features/dataset.js",
+    "features/export.js",
+    "features/grid-input.js",
+    "features/page1.js",
+    "features/remarks.js",
+    "views/crew.js",
+    "views/grid.js",
+    "views/header.js",
+    "views/reasons.js",
+    "views/refresh.js",
+    "views/roster.js",
+    "views/summary.js",
+)
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    **{"/js/" + rel: ("js/" + rel, JS_MIME) for rel in JS_MODULES},
 }
 
 BOOTSTRAP: dict | None = None

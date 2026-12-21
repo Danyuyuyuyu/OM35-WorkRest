@@ -1,5 +1,6 @@
 """HTTP API tests: exercise the local server the way the browser does."""
 import copy
+import http.client
 import io
 import json
 import threading
@@ -65,14 +66,52 @@ class ServerApiTests(unittest.TestCase):
         self.assertIn("OM 35", html)
         self.assertIn("schedule-grid", html)
         self.assertIn("空白 = 休息", html)
+        self.assertIn('<script type="module" src="/js/app.js"></script>', html)
+        self.assertNotIn('<script src="/app.js">', html)
         with self.get("/style.css") as response:
             css = response.read().decode("utf-8")
         self.assertIn(".grid-scroll", css)
-        with self.get("/app.js") as response:
-            js = response.read().decode("utf-8")
-        self.assertIn("function handleExport", js)
         with self.get("/favicon.ico") as response:
             self.assertEqual(response.status, 204)
+
+    def raw_status(self, path):
+        conn = http.client.HTTPConnection(server.HOST, self.port, timeout=5)
+        try:
+            conn.request("GET", path)
+            response = conn.getresponse()
+            response.read()
+            return response.status
+        finally:
+            conn.close()
+
+    def test_static_es_modules_are_allow_listed(self):
+        self.assertEqual(len(server.JS_MODULES), 24)
+        self.assertIn("/js/app.js", server.STATIC_FILES)
+        self.assertNotIn("/app.js", server.STATIC_FILES)
+        for rel in server.JS_MODULES:
+            with self.get("/js/" + rel) as response:
+                self.assertEqual(response.status, 200, rel)
+                self.assertEqual(response.headers.get_content_type(), "application/javascript")
+                self.assertTrue(response.read().decode("utf-8").strip(), rel)
+        with self.get("/js/app.js") as response:
+            entry = response.read().decode("utf-8")
+        self.assertIn("loadBootstrap", entry)
+        self.assertIn("scheduleAnalyze", entry)
+        with self.get("/js/features/export.js") as response:
+            export_js = response.read().decode("utf-8")
+        self.assertIn("export async function handleExport", export_js)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/app.js")
+        self.assertEqual(ctx.exception.code, 404)
+        # Unknown module names and traversal-shaped raw requests are both 404:
+        # only exact allow-list keys are served, no directory scan or fallback.
+        for path in (
+            "/js/nope.js",
+            "/js/../app/server.py",
+            "/js/%2e%2e/app/server.py",
+            "/js/..%2f..%2fREADME.md",
+        ):
+            self.assertEqual(self.raw_status(path), 404, path)
 
     def test_bootstrap_returns_sample_and_catalog(self):
         with self.get("/api/bootstrap") as response:
