@@ -31,9 +31,13 @@ export async function handleExport() {
     syncExportButton();
     return;
   }
-  const totals = visibleTotals(freshAnalysis());
+  const analysis = freshAnalysis();
+  const totals = visibleTotals(analysis);
   const { ship, year, month, crew } = state.data;
-  if (totals.total && !confirm(`${ship.name} · ${year} 年 ${month} 月 · ${crew.length} 人\n内置检查发现 ${totals.total} 项违规，涉及 ${totals.crews} 人。仍按当前记录导出 Excel 吗？`)) return;
+  const notices = [];
+  if (totals.total) notices.push(`内置检查发现 ${totals.total} 项违规，涉及 ${totals.crews} 人。`);
+  if (notices.length && !confirm([`${ship.name} · ${year} 年 ${month} 月 · ${crew.length} 人`,
+    ...notices, '仍按当前记录导出 Excel 吗？'].join('\n'))) return;
   const versionAtStart = state.editVersion;
   const btn = $('#btn-export');
   state.exporting = true;

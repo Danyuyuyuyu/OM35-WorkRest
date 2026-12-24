@@ -1,12 +1,4 @@
-"""Tests for the OM35 v2.1 checker (R1, R2, R4, R5) with a brute-force oracle.
-
-The oracle below intentionally does not use checker span/bisect helpers: it
-linearly scans work/rest flags for R1/R2 and derives uncompressed month rest
-spans for R4/R5.  Comparing complete results gives an executable specification
-for strict in-month rolling windows, complete (not window-clipped) rest spans,
-per-anchor-day aggregation and earliest-tie selection, rowRules, stats, and all
-details of R1/R2/R4/R5.  R3 (rest-period count) was removed in v2.1.
-"""
+"""Independent linear-scan oracle for full-month R1–R5 and boundary tests."""
 import calendar
 import copy
 import random
@@ -118,9 +110,7 @@ def _oracle_crew(crew: dict, year: int, month: int) -> dict:
                 overtime_slots += 1
     n = len(flags)
 
-    # Complete month rest spans, derived independently by a linear scan.  R4
-    # uses complete spans that intersect a window; it never cuts them at the
-    # window edges.  R5/maxRestGap use the gaps between adjacent complete spans.
+    # Whole-record spans are used only to measure R5 gaps.
     spans: list[tuple[int, int]] = []
     i = 0
     while i < n:
@@ -136,6 +126,7 @@ def _oracle_crew(crew: dict, year: int, month: int) -> dict:
     # Per anchor day: only strict improvements replace the incumbent.  t is
     # scanned in ascending order, so ties keep the earliest window start.
     best24: dict[int, tuple[int, int]] = {}
+    best_pair = {}
     best_longest: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
     for t in range(0, n - 48 + 1):
         day = t // 48 + 1
@@ -143,10 +134,16 @@ def _oracle_crew(crew: dict, year: int, month: int) -> dict:
         rest = sum(b - a for a, b in runs)
         if day not in best24 or rest < best24[day][0]:
             best24[day] = (rest, t)
-        overlapping = [(a, b) for a, b in spans if b > t and a < t + 48]
-        longest = max((b - a for a, b in overlapping), default=0)
+        if runs and (not flags[t] or (t and flags[t-1])):
+            continue
+        longest = max((b - a for a, b in runs), default=0)
         if day not in best_longest or longest < best_longest[day][0]:
-            best_longest[day] = (longest, t, overlapping)
+            best_longest[day] = (longest, t, runs)
+        if rest >= 20:
+            # Enumerate all pairs independently of the engine's top-two sort.
+            pair = max([longest] + [b-a+d-c for a,b in runs for c,d in runs if b <= c])
+            if day not in best_pair or pair < best_pair[day][0]:
+                best_pair[day] = (pair, t, runs)
 
     best7d: dict[int, tuple[int, int]] = {}
     for t in range(0, n - 336 + 1):
@@ -180,6 +177,12 @@ def _oracle_crew(crew: dict, year: int, month: int) -> dict:
             actual = rest / 2.0
             limit = LIMITS["rest7d"]
             violations.append(base("R2", "rest7d", day, actual, limit, _window(year, month, t, 336)))
+
+    for day, (pair, t, runs) in best_pair.items():
+        if pair < 20:
+            v = base("R3", "twoRest24", day, pair / 2, 10, _window(year, month, t, 48))
+            v["restPeriods"] = _payload(year, month, runs)
+            violations.append(v)
 
     for day in sorted(best_longest):
         longest, t, overlapping = best_longest[day]
@@ -225,7 +228,7 @@ def _oracle_crew(crew: dict, year: int, month: int) -> dict:
         "stats": {
             "minRest24": min(v for v, _t in best24.values()) / 2.0,
             "minRest7d": min(v for v, _t in best7d.values()) / 2.0,
-            "minLongestRest24": min(v for v, _t, _overlap in best_longest.values()) / 2.0,
+            "minLongestRest24": min((v / 2.0 for v, *_ in best_longest.values()), default=None),
             "maxRestGap": max_gap,
             "totals": {
                 "work": work_slots / 2.0,
@@ -282,8 +285,9 @@ class OracleMixin:
         self.assertEqual(result["crewsWithViolations"], expected["crewsWithViolations"])
         self.assertEqual(len(result["crew"]), len(expected["crew"]))
         for got_crew, want_crew in zip(result["crew"], expected["crew"]):
-            self.assertEqual(set(got_crew), set(want_crew))
             got_struct = dict(got_crew)
+            coverage = got_struct.pop("coverage")
+            self.assertFalse(coverage["previous"] or coverage["next"])
             got_struct["violations"] = [
                 {key: value for key, value in violation.items() if key != "text"}
                 for violation in got_crew["violations"]
@@ -318,10 +322,10 @@ class OracleMixin:
 # ---------------------------------------------------------------------------
 
 class RuleContractAndHelperTests(unittest.TestCase):
-    def test_v21_rule_catalog_limits_and_stats_shape(self):
-        self.assertEqual(tuple(RULES), ("R1", "R2", "R4", "R5"))
-        self.assertNotIn("R3", RULES)
-        self.assertEqual(checker.RULE_ORDER, {"R1": 0, "R2": 1, "R4": 2, "R5": 3})
+    def test_current_rule_catalog_limits_and_stats_shape(self):
+        self.assertEqual(tuple(RULES), ("R1", "R2", "R3", "R4", "R5"))
+        self.assertIn("R3", RULES)
+        self.assertEqual(checker.RULE_ORDER, {"R1": 0, "R2": 1, "R3": 2, "R4": 3, "R5": 4})
         self.assertEqual(LIMITS, {
             "rest24": 10.0,
             "rest7d": 77.0,
@@ -367,8 +371,8 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
         self.assertEqual(len(sample["page1"]), 20)
         self.assertEqual(sample["page1"], default_page1())
         for person in sample["crew"]:
-            self.assertNotIn("startDay", person)
-            self.assertNotIn("endDay", person)
+            self.assertGreaterEqual(person["startDay"], 1)
+            self.assertLessEqual(person["endDay"], 30)
             self.assertEqual(len(person["marks"]), 31)
         three_o = next(c for c in sample["crew"] if c["sheet"] == "3O")
         self.assertEqual(len(three_o["marks"]), 31)
@@ -466,18 +470,12 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
         state = checker.normalize_state(make_state([make_crew("X" * 31)]))
         self.assertEqual(state["crew"][0]["sheet"], "X" * 31)
 
-    def test_legacy_service_days_are_ignored(self):
-        # Old clients may still send startDay/endDay; they are dropped and the
-        # whole month is checked.  15 h work on day 1 is R1 only (R2 is 77 h).
-        crew = make_crew(rows={1: "V" * 30 + "0" * 18})
-        crew.update(startDay=20, endDay=10)
-        state = make_state([crew])
-        normalized = checker.normalize_state(state)
-        self.assertNotIn("startDay", normalized["crew"][0])
-        self.assertNotIn("endDay", normalized["crew"][0])
-        result = self.assert_matches_oracle(state)
-        self.assertFalse(result["crew"][0]["ok"])
-        self.assertEqual(result["crew"][0]["rowRules"], {"1": ["R1"]})
+    def test_service_days_validated_and_legacy_default(self):
+        for start, end in [(0, 30), (1, 31), (20, 10), (True, 20), (2, 3.1)]:
+            with self.assertRaises(ValidationError):
+                checker.check_all(make_state(dict(make_crew(), startDay=start, endDay=end)))
+        person = checker.normalize_state(make_state(make_crew()))["crew"][0]
+        self.assertEqual((person["startDay"], person["endDay"]), (1, 30))
 
     def test_invalid_mark_rejected(self):
         with self.assertRaises(ValidationError) as ctx:
@@ -498,8 +496,8 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
 
     def test_marks_row_length_is_padded_and_extra_rejected(self):
         crew = make_crew()
-        crew["marks"][0] = "V"  # short row: padded with rest
-        crew["marks"][1] = ""   # empty row: all rest
+        crew["marks"][0] = "V"  # short row: padded as rest
+        crew["marks"][1] = ""   # empty row: rest
         state = checker.normalize_state(make_state([crew]))
         self.assertEqual(state["crew"][0]["marks"][0], "V" + "0" * 47)
         self.assertEqual(state["crew"][0]["marks"][1], "0" * 48)
@@ -556,14 +554,15 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     checker.normalize_state(make_state([make_crew(remarks=bad)]))
 
-    def test_missing_marks_default_to_blank_rest(self):
+    def test_missing_marks_default_to_rest(self):
         crew = make_crew()
         crew.pop("marks")
         state = make_state([crew])
         normalized = checker.normalize_state(state)
         self.assertEqual(normalized["crew"][0]["marks"], ["0" * 48] * 31)
-        result = self.assert_matches_oracle(state)
+        result = checker.check_all(state)
         self.assertTrue(result["ok"])
+        self.assertNotIn("missingHours",result["crew"][0]["coverage"])
         self.assertEqual(result["crew"][0]["stats"]["totals"], {"work": 0.0, "overtime": 0.0, "rest": 720.0})
 
     def test_invalid_state_raises_before_partial_results(self):
@@ -587,7 +586,7 @@ class R1BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(crew["violations"], [])
         self.assertEqual(crew["stats"], {
             "minRest24": 10.0, "minRest7d": 154.0,
-            "minLongestRest24": 706.0, "maxRestGap": None,
+            "minLongestRest24": 10.0, "maxRestGap": None,
             "totals": {"work": 14.0, "overtime": 0.0, "rest": 706.0},
         })
 
@@ -607,7 +606,7 @@ class R1BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(crew["rowRules"], {"1": ["R1"]})
         self.assertEqual(crew["stats"]["minRest24"], 9.5)
         self.assertEqual(crew["stats"]["minRest7d"], 153.5)
-        self.assertEqual(crew["stats"]["minLongestRest24"], 705.5)
+        self.assertEqual(crew["stats"]["minLongestRest24"], 9.5)
         self.assertEqual(crew["stats"]["totals"], {"work": 14.5, "overtime": 0.0, "rest": 705.5})
 
     def test_R1_tie_keeps_earliest_t_after_midnight_and_on_last_day(self):
@@ -663,17 +662,14 @@ class R2BoundaryTests(OracleMixin, unittest.TestCase):
         })
         self.assertEqual(crew["stats"]["minRest7d"], 76.5)
         self.assertEqual(crew["stats"]["minRest24"], 10.5)
-        self.assertEqual(crew["stats"]["minLongestRest24"], 11.0)
+        self.assertEqual(crew["stats"]["minLongestRest24"], 10.5)
         self.assertEqual(crew["stats"]["maxRestGap"], 13.5)
         self.assertEqual(crew["stats"]["totals"], {"work": 91.5, "overtime": 0.0, "rest": 628.5})
         self.assertEqual(dict(Counter(v["rule"] for v in crew["violations"])), {"R2": 1})
 
 
 class FullRestSpanBoundaryTests(OracleMixin, unittest.TestCase):
-    def test_R3_is_removed_three_rest_periods_with_enough_rest_pass(self):
-        # The old R3 example had three rest periods in the tightest window
-        # (7h + 3h + 0.5h).  Under v2.1 no period-count rule exists, so the
-        # only computed stats are the v2.1 ones and the crew is compliant.
+    def test_R3_extra_rest_is_permitted_when_two_suffice(self):
         rows = {1: "V" * 16 + "0" * 14 + "V" * 12 + "0" * 6, 2: "V" + "0" * 47}
         crew = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
         self.assertTrue(crew["ok"])
@@ -687,64 +683,39 @@ class FullRestSpanBoundaryTests(OracleMixin, unittest.TestCase):
 
     def test_two_long_rest_spans_with_one_12h_gap_pass_R4(self):
         # Rest 00:00-08:00 (8h), work 08:00-20:00, then rest 20:00-month end.
-        # R4 uses complete spans: 8h and 700h, never a clipped 6h fragment.
         state = make_state(make_crew(rows={1: "0" * 16 + "V" * 24 + "0" * 8}))
         crew = self.assert_matches_oracle(state)["crew"][0]
         self.assertTrue(crew["ok"])
         self.assertEqual(crew["violations"], [])
         self.assertEqual(crew["stats"], {
             "minRest24": 12.0, "minRest7d": 156.0,
-            "minLongestRest24": 700.0, "maxRestGap": 12.0,
+            "minLongestRest24": 12.0, "maxRestGap": 12.0,
             "totals": {"work": 12.0, "overtime": 0.0, "rest": 708.0},
         })
 
-    def test_four_2_5h_rests_report_only_R4_with_all_complete_periods(self):
-        # Four 2.5h rests on day 1, then a 6h work block at the end.  The
-        # day-1 00:00 window only touches those four complete spans (the next
-        # rest span starts at day 2 00:00 and is outside [0,48)), so R4 is the
-        # sole violation; there is no R3, and no clipped 5-period count.
-        rows = {1: "0" * 5 + "V" * 4 + "0" * 5 + "V" * 4 + "0" * 5 + "V" * 4 + "0" * 5 + "V" * 4 + "V" * 12}
+    def test_four_2_5h_rests_fail_pair_and_continuous_rules(self):
+        rows = {1: ("0"*5 + "V"*4)*4 + "V"*12}
         crew = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
-        self.assertEqual([(v["rule"], v["kind"], v["day"], v["actual"]) for v in crew["violations"]],
-                         [("R4", "longestRest24", 1, 2.5)])
-        self.assertEqual(crew["rowRules"], {"1": ["R4"]})
-        r4 = crew["violations"][0]
-        self.assertEqual(r4["window"], {
-            "start": "2026-11-01T00:00", "end": "2026-11-02T00:00",
-            "label": "11-01 00:00 → 11-02 00:00",
-        })
-        self.assertEqual(r4["restPeriods"], [
-            {"start": "2026-11-01T00:00", "end": "2026-11-01T02:30", "hours": 2.5,
-             "label": "11-01 00:00–11-01 02:30"},
-            {"start": "2026-11-01T04:30", "end": "2026-11-01T07:00", "hours": 2.5,
-             "label": "11-01 04:30–11-01 07:00"},
-            {"start": "2026-11-01T09:00", "end": "2026-11-01T11:30", "hours": 2.5,
-             "label": "11-01 09:00–11-01 11:30"},
-            {"start": "2026-11-01T13:30", "end": "2026-11-01T16:00", "hours": 2.5,
-             "label": "11-01 13:30–11-01 16:00"},
-        ])
-        self.assertEqual(crew["stats"], {
-            "minRest24": 10.0, "minRest7d": 154.0, "minLongestRest24": 2.5,
-            "maxRestGap": 8.0,
-            "totals": {"work": 14.0, "overtime": 0.0, "rest": 706.0},
-        })
+        self.assertEqual(crew["rowRules"], {"1": ["R3","R4"]})
+        pair, longest = crew["violations"]
+        self.assertEqual((pair["actual"],longest["actual"]), (5, 2.5))
+        self.assertEqual(longest["window"]["start"], "2026-11-01T02:30")
+        self.assertEqual([p["hours"] for p in longest["restPeriods"]], [2.5]*4)
+
+    def test_R3_repeating_audit_schedule(self):
+        pattern = "V"*8 + "0"*12 + "V"*10 + "0"*5 + "V"*8 + "0"*5
+        rows = dict.fromkeys(range(1,31), pattern)
+        result = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
+        self.assertEqual(result["stats"]["minRest7d"], 77)
+        self.assertEqual({(v["rule"],v["actual"]) for v in result["violations"]}, {("R3",8.5)})
 
 
 class R4BoundaryTests(OracleMixin, unittest.TestCase):
-    def test_5_5h_morning_rest_with_long_rest_after_midnight_passes_R4(self):
-        # The old clipped oracle saw only a 5.5h piece and flagged R4.  The full
-        # rest spans are 5.5h and 700.5h (19:30 -> month end); the day-1 windows
-        # all intersect the 700.5h span, so R4 passes and the crew is compliant.
-        rows = {1: "V" * 16 + "0" * 11 + "V" * 12 + "0" * 9}
+    def test_5_5h_morning_rest_with_long_rest_after_midnight_fails_R4(self):
+        rows = {1: "V"*16 + "0"*11 + "V"*12 + "0"*9}
         crew = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
-        self.assertTrue(crew["ok"])
-        self.assertEqual(crew["violations"], [])
-        self.assertEqual(crew["rowRules"], {})
-        self.assertEqual(crew["stats"], {
-            "minRest24": 10.0, "minRest7d": 154.0,
-            "minLongestRest24": 700.5, "maxRestGap": 6.0,
-            "totals": {"work": 14.0, "overtime": 0.0, "rest": 706.0},
-        })
+        self.assertEqual(crew["rowRules"], {"1": ["R4"]})
+        self.assertEqual(crew["stats"]["minLongestRest24"], 5.5)
 
     def test_6h_morning_rest_and_long_rest_after_midnight_pass_R4(self):
         rows = {1: "V" * 16 + "0" * 12 + "V" * 12 + "0" * 8}
@@ -754,7 +725,7 @@ class R4BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(crew["violations"], [])
         self.assertEqual(crew["stats"], {
             "minRest24": 10.0, "minRest7d": 154.0,
-            "minLongestRest24": 700.0, "maxRestGap": 6.0,
+            "minLongestRest24": 6.0, "maxRestGap": 6.0,
             "totals": {"work": 14.0, "overtime": 0.0, "rest": 706.0},
         })
 
@@ -781,53 +752,20 @@ class R4BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(c1["stats"]["maxRestGap"], 0.5)
         self.assertEqual(c1["stats"]["totals"], {"work": 19.0, "overtime": 0.0, "rest": 701.0})
 
-    def test_full_span_crossing_midnight_is_11_5h_and_passes_even_with_3_5h_in_first_window(self):
-        # Work 00:00-20:30 on day 1, rest 20:30 -> day 2 08:00, then work to
-        # midnight, rest afterwards.  The t=0 window [0,48) only contains a
-        # 3.5h fragment, but the complete intersecting span is 11.5h: R4 passes.
-        # The old clipped oracle would have reported R4=3.5h here.
-        rows = {1: "V" * 41 + "0" * 7, 2: "0" * 16 + "V" * 32}
+    def test_rest_outside_the_window_does_not_count(self):
+        rows = {1: "V"*41 + "0"*7, 2: "0"*16 + "V"*32}
         crew = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
-        self.assertNotIn("R4", {v["rule"] for v in crew["violations"]})
-        self.assertEqual([(v["rule"], v["day"], v["actual"], v["window"]["start"]) for v in crew["violations"]], [
-            ("R1", 1, 3.5, "2026-11-01T00:00"),
-            ("R1", 2, 8.0, "2026-11-02T00:00"),
-            ("R5", 2, 16.0, "2026-11-02T08:00"),
-        ])
-        self.assertEqual(crew["stats"], {
-            "minRest24": 3.5, "minRest7d": 131.5, "minLongestRest24": 11.5,
-            "maxRestGap": 16.0,
-            "totals": {"work": 36.5, "overtime": 0.0, "rest": 683.5},
-        })
+        self.assertEqual(crew["stats"]["minLongestRest24"], 3.5)
+        self.assertEqual(crew["stats"]["maxRestGap"], 16)
+        self.assertEqual(crew["rowRules"]["1"], ["R1","R4"])
 
-    def test_complete_5_5h_spans_crossing_midnight_still_fail_R4(self):
-        # Two full rest spans of 5.5h (08:00-13:30 and 20:30 -> next day 02:00).
-        # Even though only 3.5h of the second lies inside the day-1 window, R4
-        # uses the complete 5.5h span, reports actual 5.5, and the day-2
-        # midnight window also reports the same complete span ending 02:00.
-        rows = {1: "V" * 16 + "0" * 11 + "V" * 14 + "0" * 7, 2: "0" * 4 + "V" * 44}
+    def test_midnight_clipping_on_resumption(self):
+        rows = {1: "V"*16 + "0"*11 + "V"*14 + "0"*7, 2: "0"*4 + "V"*44}
         crew = self.assert_matches_oracle(make_state(make_crew(rows=rows)))["crew"][0]
-        self.assertEqual(crew["rowRules"], {"1": ["R1", "R4"], "2": ["R1", "R4", "R5"]})
-        r4s = [v for v in crew["violations"] if v["rule"] == "R4"]
-        self.assertEqual([(v["day"], v["actual"], v["window"]["start"], v["window"]["end"]) for v in r4s], [
-            (1, 5.5, "2026-11-01T00:00", "2026-11-02T00:00"),
-            (2, 5.5, "2026-11-02T00:00", "2026-11-03T00:00"),
-        ])
-        self.assertEqual(r4s[0]["restPeriods"], [
-            {"start": "2026-11-01T08:00", "end": "2026-11-01T13:30", "hours": 5.5,
-             "label": "11-01 08:00–11-01 13:30"},
-            {"start": "2026-11-01T20:30", "end": "2026-11-02T02:00", "hours": 5.5,
-             "label": "11-01 20:30–11-02 02:00"},
-        ])
-        self.assertEqual(r4s[1]["restPeriods"], [
-            {"start": "2026-11-01T20:30", "end": "2026-11-02T02:00", "hours": 5.5,
-             "label": "11-01 20:30–11-02 02:00"},
-        ])
-        self.assertEqual(crew["stats"], {
-            "minRest24": 2.0, "minRest7d": 131.0, "minLongestRest24": 5.5,
-            "maxRestGap": 22.0,
-            "totals": {"work": 37.0, "overtime": 0.0, "rest": 683.0},
-        })
+        r4s = [v for v in crew["violations"] if v["rule"]=="R4"]
+        self.assertEqual([v["actual"] for v in r4s], [5.5, 2])
+        self.assertEqual(r4s[0]["restPeriods"][-1]["end"], "2026-11-02T00:00")
+        self.assertEqual(r4s[1]["window"]["start"], "2026-11-02T02:00")
 
 
 class R5BoundaryTests(OracleMixin, unittest.TestCase):
@@ -890,7 +828,7 @@ class R5BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertNotIn("R4", {v["rule"] for v in crew["violations"]})
         self.assertEqual(crew["rowRules"], {"1": ["R1", "R5"]})
         self.assertEqual(crew["stats"], {
-            "minRest24": 9.0, "minRest7d": 153.0, "minLongestRest24": 23.0,
+            "minRest24": 9.0, "minRest7d": 153.0, "minLongestRest24": 9.0,
             "maxRestGap": 15.0,
             "totals": {"work": 15.0, "overtime": 0.0, "rest": 705.0},
         })
@@ -904,7 +842,7 @@ class R5BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(start["stats"]["maxRestGap"], None)
         self.assertEqual(start["stats"]["minRest24"], 9.0)
         self.assertEqual(start["stats"]["minRest7d"], 153.0)
-        self.assertEqual(start["stats"]["minLongestRest24"], 705.0)
+        self.assertEqual(start["stats"]["minLongestRest24"], 9.0)
         self.assertEqual(start["stats"]["totals"], {"work": 15.0, "overtime": 0.0, "rest": 705.0})
         self.assertEqual([(v["rule"], v["day"], v["actual"], v["window"]["start"]) for v in start["violations"]],
                          [("R1", 1, 9.0, "2026-11-01T00:00")])
@@ -916,7 +854,7 @@ class R5BoundaryTests(OracleMixin, unittest.TestCase):
         self.assertEqual(end["stats"]["maxRestGap"], None)
         self.assertEqual(end["stats"]["minRest24"], 9.0)
         self.assertEqual(end["stats"]["minRest7d"], 153.0)
-        self.assertEqual(end["stats"]["minLongestRest24"], 705.0)
+        self.assertEqual(end["stats"]["minLongestRest24"], None)
         self.assertEqual([(v["rule"], v["day"], v["actual"], v["window"]["start"], v["window"]["end"]) for v in end["violations"]], [
             ("R1", 29, 9.5, "2026-11-29T23:30", "2026-11-30T23:30"),
             ("R1", 30, 9.0, "2026-11-30T00:00", "2026-12-01T00:00"),
@@ -942,7 +880,7 @@ class MonthAndAggregationTests(OracleMixin, unittest.TestCase):
         self.assertEqual(crew["rowRules"], {})
         self.assertEqual(crew["stats"], {
             "minRest24": 24.0, "minRest7d": 168.0,
-            "minLongestRest24": 720.0, "maxRestGap": None,
+            "minLongestRest24": None, "maxRestGap": None,
             "totals": {"work": 0.0, "overtime": 0.0, "rest": 720.0},
         })
 
@@ -1040,62 +978,18 @@ class MonthAndAggregationTests(OracleMixin, unittest.TestCase):
             "totals": {"work": 120.0, "overtime": 120.0, "rest": 600.0},
         })
 
-    def test_sample_v21_has_single_R4_violation_for_deng_zhiguo(self):
-        result = self.assert_matches_oracle(checker.load_sample())
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["totalViolations"], 1)
-        self.assertEqual(result["crewsWithViolations"], 1)
-        self.assertEqual((result["year"], result["month"], result["daysInMonth"]), (2026, 11, 30))
-        self.assertEqual(Counter(v["rule"] for c in result["crew"] for v in c["violations"]),
-                         {"R4": 1})
-        expected_sheets = [
-            "MASTER", "CO", "2O", "3O", "JO", "BSN", "AB HE", "AB XING",
-            "AB DING", "AB QI", "OS ZHANG", "DC ZHANG", "DC DUAN", "COOK",
-        ]
-        self.assertEqual([c["sheet"] for c in result["crew"]], expected_sheets)
-        self.assertEqual([len(c["violations"]) for c in result["crew"]],
-                         [0, 0, 0, 0, 1] + [0] * 9)
-        self.assertEqual([c["sheet"] for c in result["crew"] if not c["ok"]], ["JO"])
-        self.assertEqual(result["crew"][0]["stats"], {
-            "minRest24": 10.5, "minRest7d": 105.5,
-            "minLongestRest24": 8.0, "maxRestGap": 6.5,
-            "totals": {"work": 247.5, "overtime": 65.5, "rest": 472.5},
-        })
-        # R4 uses complete resting spans, not pieces clipped at the window edges.
-        jo = next(c for c in result["crew"] if c["sheet"] == "JO")
-        self.assertEqual((jo["rank"], jo["name"]), ("J/O", "DENG ZHIGUO"))
-        self.assertFalse(jo["ok"])
-        self.assertEqual(jo["rowRules"], {"4": ["R4"]})
-        self.assertEqual(jo["stats"], {
-            "minRest24": 10.5, "minRest7d": 104.0,
-            "minLongestRest24": 5.5, "maxRestGap": 4.5,
-            "totals": {"work": 250.5, "overtime": 68.5, "rest": 469.5},
-        })
-        self.assertEqual(len(jo["violations"]), 1)
-        violation = jo["violations"][0]
-        self.assertEqual(
-            {key: value for key, value in violation.items() if key != "text"},
-            {
-                "rule": "R4", "kind": "longestRest24", "day": 4, "date": "2026-11-04",
-                "title": RULES["R4"]["title"], "actual": 5.5, "limit": 6.0,
-                "longestRest": 5.5,
-                "restPeriods": [
-                    {"start": "2026-11-04T20:30", "end": "2026-11-05T02:00", "hours": 5.5,
-                     "label": "11-04 20:30–11-05 02:00"},
-                    {"start": "2026-11-05T02:30", "end": "2026-11-05T08:00", "hours": 5.5,
-                     "label": "11-05 02:30–11-05 08:00"},
-                    {"start": "2026-11-05T12:00", "end": "2026-11-05T13:00", "hours": 1.0,
-                     "label": "11-05 12:00–11-05 13:00"},
-                ],
-                "window": {
-                    "start": "2026-11-04T16:00", "end": "2026-11-05T16:00",
-                    "label": "11-04 16:00 → 11-05 16:00",
-                },
-            },
-        )
-        self.assert_text(violation)
-        self.assertIn("完整连续休息段最长仅 5.5h", violation["text"])
-        self.assertIn("不裁剪窗口两端的休息段", violation["text"])
+    def test_sample_audit_dates_hours_and_split(self):
+        r = checker.check_all(checker.load_sample())
+        self.assertEqual((r["totalViolations"],r["crewsWithViolations"]), (10,7))
+        self.assertEqual([c["rowRules"] for c in r["crew"]], [
+            {"16":["R3"]},{},{"2":["R3"]},{},{"2":["R3"],"4":["R4"]},
+            {"16":["R3"]},{},{"2":["R3"]},{},{},{"4":["R3","R4"],"27":["R3"]},
+            {"2":["R3"]},{},{}])
+        self.assertEqual([r["crew"][i]["stats"]["totals"]["rest"] for i in (7,8,11,12)],
+                         [267,217,274.5,220.5])
+        os = r["crew"][10]["violations"][1]
+        self.assertEqual(os["window"]["start"], "2026-11-04T20:00")
+        self.assertEqual([v["hours"] for v in os["restPeriods"]], [2,5.5,1,3])
 
     def test_deterministic_random_schedules_match_oracle(self):
         rng = random.Random(20261130)

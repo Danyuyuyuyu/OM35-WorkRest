@@ -29,6 +29,7 @@ export function syncHeaderInputs() {
   $('#ship-label').textContent = ship.name || '填写船名';
   $('#ship-name').value = ship.name || '';
   $('#ship-imo').value = ship.imo || '';
+  $('#ship-updated').value = ship.updated || '';
   $('#ship-flag').value = ship.flag || '';
   $('#year').value = String(state.data.year);
   $('#month').value = String(state.data.month);

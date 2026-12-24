@@ -2,12 +2,12 @@
    network runner so views can import it without a circular dependency. */
 import { state } from './core/store.js';
 
-/* R3 was removed from the rule set; ignore any stale R3 entries defensively. */
+
 export function visibleViolations(list) {
-  return (Array.isArray(list) ? list : []).filter((v) => v && v.rule !== 'R3');
+  return (Array.isArray(list) ? list : []).filter(Boolean);
 }
 export function visibleRowRules(rules) {
-  return (Array.isArray(rules) ? rules : []).filter((code) => code !== 'R3');
+  return (Array.isArray(rules) ? rules : []).filter(Boolean);
 }
 export function visibleTotals(analysis) {
   let total = 0;

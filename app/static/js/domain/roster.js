@@ -66,6 +66,13 @@ export function validateCrew(v, options) {
   const selfIndex = opts.selfIndex === undefined ? -1 : opts.selfIndex;
   const crewList = opts.crew || [];
   if (selfIndex < 0 && crewList.length >= 80) return { field: null, message: '人员数量不能超过 80 人（当前已达上限）。' };
+  if (v.startDay === v.endDay && v.startSlot >= v.endSlot) {
+    return { field: 'endSlot', message: '同日截止时刻必须晚于起始时刻。' };
+  }
+  if (v.startDay > v.endDay) return { field: 'endDay', message: '截止日不能早于起始日。' };
+  if (v.crewId && crewList.some((c, i) => i !== selfIndex && c.crewId?.toLowerCase() === v.crewId.toLowerCase())) {
+    return { field: 'crewId', message: '船员编号重复，请核实人员身份。' };
+  }
   if (!v.rank) return { field: 'rank', message: '请填写职位（Rank），例如 MASTER / AB / OS。' };
   if (v.rank.length > 24) return { field: 'rank', message: '职位不能超过 24 个字符。' };
   if (!v.name) return { field: 'name', message: '请填写姓名（Name）。' };

@@ -1,5 +1,5 @@
-/* Roster list and brush toolbar views. */
-import { $, $$, prefersReducedMotion } from '../core/dom.js';
+/* Roster list and undo toolbar views. */
+import { $, prefersReducedMotion } from '../core/dom.js';
 import { canRestore } from '../core/history.js';
 import { state, crew } from '../core/store.js';
 import { resultFor, visibleViolations } from '../analysis-state.js';
@@ -61,20 +61,6 @@ export function renderRoster() {
     addBtn.disabled = full;
     addBtn.title = full ? '人员数量已达 80 人上限' : '添加人员';
   }
-}
-
-export function renderToolbar() {
-  renderHistory();
-  $$('.brush-btn').forEach((btn) => {
-    const active = btn.getAttribute('data-brush') === state.brush;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
-}
-export function setBrush(brush) {
-  if (state.brush === brush || !['V', 'X', '0'].includes(brush)) return;
-  state.brush = brush;
-  renderToolbar();
 }
 
 export function renderHistory() {

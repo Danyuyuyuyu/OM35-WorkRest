@@ -41,7 +41,6 @@ async function init() {
     c.marks = Array.isArray(c.marks) ? c.marks : [];
   });
   state.selected = 2 < state.data.crew.length ? 2 : 0;
-  state.brush = 'V';
   state.reasonsFilter = 'selected';
   try {
     const draft = await readDraft();
@@ -53,7 +52,7 @@ async function init() {
     return;
   }
   bindEvents();
-  bindDrafts();
+  bindDrafts(() => scheduleAnalyze(50));
   $('#app').inert = false;
   scheduleAnalyze(40, true);
 }

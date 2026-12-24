@@ -23,7 +23,8 @@ def main() -> int:
             request = urllib.request.Request(
                 f"http://{HOST}:{port}/api/shutdown",
                 data=b"{}",
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "X-OM35-Stop": "1",
+                         "Origin": f"http://{HOST}:{port}"},
                 method="POST",
             )
             with opener.open(request, timeout=3) as resp:

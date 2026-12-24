@@ -3,12 +3,11 @@
 import { $ } from './core/dom.js';
 import { state } from './core/store.js';
 import { commitEdit, scheduleAnalyze } from './analysis.js';
-import { setBrush } from './views/roster.js';
 import { renderReasons, setReasonsFilter } from './views/reasons.js';
 import { selectCrew } from './views/refresh.js';
 import { onMonthChange, onClearHours } from './features/dataset.js';
 import { openCrewModal, submitCrewForm, updateSuggestedSheet, clearCrewError, deleteCrew } from './features/crew.js';
-import { openRemarksModal, submitRemarks, clearRemarkInputs } from './features/remarks.js';
+import { bindInlineRemarks, openRemarksModal, submitRemarks, clearRemarkInputs } from './features/remarks.js';
 import { openPage1Modal, savePage1Settings, resetPage1Draft, prefillFromPage1, updatePage1Field } from './features/page1.js';
 import { openRules } from './rulebook.js';
 import { handleExport } from './features/export.js';
@@ -18,7 +17,7 @@ import { flushDraft, unsaved } from './features/drafts.js';
 
 export function bindEvents() {
   // ship fields
-  for (const field of ['name', 'imo', 'flag']) {
+  for (const field of ['name', 'imo', 'flag', 'updated']) {
     $('#ship-' + field).addEventListener('input', e => {
       if (!state.data) return;
       state.data.ship[field] = e.target.value;
@@ -43,7 +42,8 @@ export function bindEvents() {
   });
   $('#btn-add-crew').addEventListener('click', () => openCrewModal('add'));
   $('#btn-edit').addEventListener('click', () => openCrewModal('edit'));
-  $('#btn-remarks').addEventListener('click', openRemarksModal);
+  $('#btn-remarks').addEventListener('click', () => openRemarksModal());
+  bindInlineRemarks();
   const panel = $('#reasons-panel');
   let trigger;
   function showReview(e) {
@@ -61,13 +61,6 @@ export function bindEvents() {
     panel.hidden = true;
     trigger?.focus();
   };
-
-  // toolbar
-  $('.brush-group').addEventListener('click', (e) => {
-    const btn = e.target.closest('.brush-btn');
-    if (!btn) return;
-    setBrush(btn.getAttribute('data-brush'));
-  });
 
   // reasons
   $('#reasons-filter-selected').addEventListener('click', () => setReasonsFilter('selected'));
@@ -114,7 +107,7 @@ export function bindEvents() {
     jumpToReason(card);
   });
 
-  // grid painting
+  // grid selection and editing
   bindGridInput();
 
   // dialogs: close buttons + backdrop. Inputs are snapshotted when a dialog
@@ -129,7 +122,7 @@ export function bindEvents() {
     if (dialogIsDirty(dlg) && !confirmDiscard()) return;
     dlg.close();
   };
-  ['#crew-dialog', '#remarks-dialog', '#page1-dialog', '#rules-dialog'].forEach((sel) => {
+  ['#crew-dialog', '#remarks-dialog', '#page1-dialog', '#rules-dialog', '#note-dialog'].forEach((sel) => {
     const dlg = $(sel);
     if (!dlg) return;
     // Also works on offline Edge installations without dialog toggle events.
@@ -168,18 +161,6 @@ export function bindEvents() {
   $('#page1-rows').addEventListener('input', (e) => {
     const input = e.target && e.target.closest ? e.target.closest('input.p1-input') : null;
     if (input) updatePage1Field(input);
-  });
-
-  // keyboard shortcuts
-  document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    const t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    if (document.querySelector('dialog[open]')) return;
-    const k = e.key.toLowerCase();
-    if (k === 'v') { setBrush('V'); e.preventDefault(); }
-    else if (k === 'x') { setBrush('X'); e.preventDefault(); }
-    else if (k === '0' || k === 'backspace' || k === 'delete') { setBrush('0'); e.preventDefault(); }
   });
 
   window.addEventListener('beforeunload', (e) => {

@@ -1,24 +1,42 @@
-/* Per-person, in-memory mark history. Rows are immutable strings, so a
-   shallow copy of a month's array is sufficient even for a long drag. */
+// A cross-crew move is one edit. Both stacks point at the same snapshot so
+// undoing from either grid restores both people without overwriting later edits.
 const histories = new WeakMap();
 const limit = 100;
+function history(person) {
+  if (!histories.has(person)) histories.set(person,{ undo: [], redo: [] });
+  return histories.get(person);
+}
 
-export function rememberMarks(person) {
-  const h = histories.get(person) || { undo: [], redo: [] };
-  h.undo.push(person.marks.slice());
-  if (h.undo.length > limit) h.undo.shift();
-  h.redo.length = 0;
-  histories.set(person, h);
+function snapshot(person) {
+  // Rows are immutable strings. Remarks and events are replaced on edit.
+  return { marks: person.marks.slice(), remarks: person.remarks, events: person.events };
+}
+
+export function rememberMarks(...people) {
+  const step = new Map(people.map(person => [person,snapshot(person)]));
+  for (const person of step.keys()) {
+    const h = history(person);
+    h.undo.push(step);
+    if (h.undo.length > limit) h.undo.shift();
+    h.redo.length = 0;
+  }
 }
 
 export function canRestore(person, direction) {
-  return !!histories.get(person)?.[direction].length;
+  const step = histories.get(person)?.[direction].at(-1);
+  return !!step && [...step.keys()].every(p => history(p)[direction].at(-1) === step);
 }
 
 export function restoreMarks(person, direction) {
   if (!canRestore(person, direction)) return false;
-  const h = histories.get(person);
-  h[direction === 'undo' ? 'redo' : 'undo'].push(person.marks);
-  person.marks = h[direction].pop();
+  const step = history(person)[direction].at(-1);
+  const opposite = direction === 'undo' ? 'redo' : 'undo';
+  for (const [p,previous] of step) {
+    const h = history(p);
+    h[direction].pop();
+    h[opposite].push(step);
+    step.set(p,snapshot(p));
+    Object.assign(p,previous);
+  }
   return true;
 }

@@ -11,7 +11,7 @@ async function run(browser, base) {
   const errors = [];
   const p = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   p.setDefaultTimeout(12000);
-  p.on('pageerror', e => errors.push(e.message));
+  p.on('pageerror', e => { errors.push(e.message); console.error(e.stack); });
   p.on('response', r => { if (r.status() >= 400) errors.push(r.url()); });
   await p.route('**/*', route => {
     const url = route.request().url();
@@ -25,6 +25,13 @@ async function run(browser, base) {
   const row = day => p.locator('td.cell[data-day="' + day + '"]').evaluateAll(
     cells => cells.map(c => c.textContent || '0').join(''));
   const first = p.locator('.cell').first();
+  const dayRow = day => p.locator('tr.day-row[data-day="' + day + '"]');
+  const checkHours = async day => {
+    const marks = await row(day);
+    const hours = regex => ((marks.match(regex) || []).length / 2).toFixed(1);
+    assert.equal(await dayRow(day).locator('.daily-overtime').textContent(), hours(/X/g));
+    assert.equal(await dayRow(day).locator('.daily-total').textContent(), hours(/[VX]/g));
+  };
   const roster = p.locator('.roster-item');
   const shot = async name => {
     if (!process.env.OM35_SCREENSHOTS) return;
@@ -33,9 +40,13 @@ async function run(browser, base) {
     await p.screenshot({ path: path.join(process.env.OM35_SCREENSHOTS, name + '.png') });
   };
   const confirm = () => p.once('dialog', d => d.accept());
+  await require('./grid-selection.cjs')({p,base,ready,row,shot,roster});
+  if (process.env.OM35_RANGE_ONLY) return assert.deepEqual(errors, []);
   await p.goto(base);
   await ready();
-  assert.equal(await p.textContent('#crew-name'), 'DENG ZHIGUO');
+  assert.match(await p.textContent('#summary-pill'), /10 项违规.*7 人/);
+  await roster.nth(4).click();
+  const selectedName = await p.textContent('#crew-name');
   assert.equal(await roster.count(), 14);
   await shot('02-jo-selected');
   await roster.nth(2).press('Enter');
@@ -43,7 +54,12 @@ async function run(browser, base) {
   await shot('01-overview');
   await roster.nth(4).click();
   await p.click('#more summary');
+  assert.equal(await p.locator('#x-palette, [data-brush="B"]').count(), 0);
+  assert.equal(await p.locator('.brush-btn').count(), 3);
+  assert.match(await p.textContent('.toolbar [data-action="0"]'), /B休息/);
+  assert.equal(await p.locator('td.cell.x').first().evaluate(c => getComputedStyle(c).color), 'rgb(0, 0, 204)');
   await p.click('#btn-rules');
+  assert.match(await p.textContent('#rules-body'), /MLC-003.*空白计为休息/s);
   await shot('03-rules');
   await p.keyboard.press('Escape');
   await p.click('#btn-page1');
@@ -60,12 +76,17 @@ async function run(browser, base) {
   await p.keyboard.press('Escape');
   const download = p.waitForEvent('download');
   confirm();
+  const exportReq = p.waitForRequest(r => r.url().endsWith('/api/export'));
   await p.click('#btn-export');
+  assert.equal((await exportReq).postDataJSON().xPalette, undefined);
   const file = await download;
   assert.match(file.suggestedFilename(), /2026-11.*\.xlsx$/);
   assert.equal(await file.failure(), null);
   await p.waitForSelector('#toast.show.ok');
   await shot('05-exported');
+  if (process.env.OM35_EXPORT_CHECKS) {
+    await file.saveAs(path.join(process.env.OM35_EXPORT_CHECKS, 'OM35-DEMO-XLSX-color.xlsx'));
+  }
   console.log('PASS bootstrap, crew focus, dialogs, Excel export');
 
   await p.setViewportSize({ width: 1366, height: 768 });
@@ -80,11 +101,12 @@ async function run(browser, base) {
   await p.mouse.down();
   await p.mouse.move(b.x + b.width / 2, y, { steps: 3 });
   assert.equal((await first.boundingBox()).y, a.y);
-  assert.equal(await p.locator('.in-stroke').count(), 13);
-  assert(await p.isDisabled('#btn-export'));
+  await p.mouse.up();
+  assert.equal(await p.locator('td[data-selected]').count(), 13);
+  assert.equal(await row(1), original);
   await p.waitForTimeout(320);
   assert.equal(checks, initialChecks);
-  await p.mouse.up();
+  await p.keyboard.press('v');
   await ready();
   assert.equal(checks, initialChecks + 1);
   const painted = 'V'.repeat(13) + original.slice(13);
@@ -94,6 +116,7 @@ async function run(browser, base) {
   assert(await originalCell.evaluate(el => el.isConnected));
   await p.keyboard.press('Control+z');
   assert.equal(await row(1), original);
+  await checkHours(1);
   await p.keyboard.press('Control+y');
   assert.equal(await row(1), painted);
   await p.click('#btn-undo');
@@ -108,6 +131,7 @@ async function run(browser, base) {
   await first.focus();
   await p.keyboard.press('x');
   assert.equal(await row(1), 'X' + original.slice(1));
+  await checkHours(1);
   assert(await p.isDisabled('#btn-redo'));
   assert.equal(await p.getAttribute('td:focus', 'data-slot'), '1');
   await p.keyboard.press('Escape');
@@ -115,12 +139,13 @@ async function run(browser, base) {
   await p.click('#btn-undo');
   await ready();
   assert.equal(await row(1), original);
-  console.log('PASS fast edge drag, one check per stroke, undo/redo, keyboard, stable DOM');
+  console.log('PASS fast edge drag, one check per operation, undo/redo, keyboard, stable DOM');
 
   await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.setViewportSize({ width: 800, height: 700 });
   await p.click('#crew-violation-chip');
-  assert.equal(await p.locator('.timeline').count(), 1);
+  assert.equal(await p.locator('.timeline').count(), 2);
+  await p.selectOption('#reasons-rule-filter','R4');
   await p.locator('.reason-card').press('Enter');
   assert.equal(await p.locator('.window-cell').count(), 48);
   assert.equal(await p.getAttribute('td:focus', 'data-day'), '4');
@@ -142,12 +167,14 @@ async function run(browser, base) {
   assert.match(dialog.message(), /尚未保存/);
   await dialog.accept();
   await esc;
-  assert.equal(await p.textContent('#crew-name'), 'DENG ZHIGUO');
+  assert.equal(await p.textContent('#crew-name'), selectedName);
   await p.click('#btn-page1');
   confirm();
   await p.click('#page1-prefill-current');
   await ready();
-  assert.notEqual(await row(1), original);
+  const templateDay = await row(1);
+  assert.match(templateDay, /^[VX0]+$/);
+  assert([...original].every((ch,i) => ch !== 'X' || templateDay[i] === 'X'));
   await p.click('#btn-undo');
   assert.equal(await row(1), original);
   confirm();
@@ -168,6 +195,55 @@ async function run(browser, base) {
   await ready();
   assert.equal(await p.inputValue('#month'), '2');
   assert.equal(await row(1), '0'.repeat(48));
+  assert.match(await p.textContent('#crew-stats'), /672.0h/);
+  assert.equal(await p.locator('.unfilled, #confirm-rest').count(), 0);
+  await first.click();
+  await p.keyboard.press('v');
+  await first.click();
+  await p.keyboard.press('Delete');
+  assert.equal(await row(1), '0'.repeat(48));
+  await p.keyboard.press('Control+z');
+  assert.equal((await row(1))[0], 'V');
+  await p.keyboard.press('b');
+  await p.keyboard.press('x');
+  await ready();
+  assert.equal(await row(1), '0X' + '0'.repeat(46));
+  await checkHours(1);
+  assert.equal(await dayRow(1).locator('.daily-overtime').textContent(), '0.5');
+  assert.match(await p.textContent('#crew-stats'), /671.5h/);
+  await p.click('#btn-remarks');
+  await p.click('#add-event');
+  await p.selectOption('[name=startSlot]', '1');
+  await p.selectOption('[name=endSlot]', '2');
+  await p.fill('[name=detail]', 'Night call');
+  await p.fill('[name=restStart]', '2026-02-01T01:00');
+  await p.click('#remarks-form button[type=submit]');
+  assert.match(await p.textContent('#event-error'), /成对/);
+  await p.fill('[name=restEnd]', '2026-02-01T02:30');
+  await p.click('#remarks-form button[type=submit]');
+  assert.match(await p.textContent('[data-remark-day="1"]'), /Night call/);
+  await p.waitForFunction(() => document.querySelector('#draft-status').textContent.startsWith('已保存'));
+  await p.reload();
+  await ready();
+  assert.equal(await row(1), '0X' + '0'.repeat(46));
+  await p.click('#crew-violation-chip');
+  assert.doesNotMatch(await p.textContent('body'), /资料待核实|短休/);
+  assert.match(await p.textContent('#crew-violation-chip'), /未检出违规/);
+  assert.equal(await p.locator('#reasons-rule-filter option').count(), 6);
+  assert.match(await p.textContent('[data-remark-day="1"]'), /Night call/);
+  await p.click('#review-close');
+  await p.click('[data-remark-day="1"]');
+  assert.equal(await p.inputValue('.remark-editor'),'');
+  await p.fill('.remark-editor','值班备注');
+  await p.click('td.cell[data-day="2"][data-slot="1"]');
+  assert.match(await p.textContent('[data-remark-day="1"]'),/值班备注.*Night call/);
+  assert.equal(await row(1), '0X' + '0'.repeat(46));
+  await p.click('#btn-remarks');
+  assert.equal(await p.inputValue('#remarks-list [data-day="1"]'),'值班备注');
+  assert.equal(await p.inputValue('[name=detail]'), 'Night call');
+  assert.equal(await p.inputValue('[name=restEnd]'), '2026-02-01T02:30');
+  await p.keyboard.press('Escape');
+  console.log('PASS blank rest, Delete, B for rest, event and compensation persistence');
   confirm();
   await p.selectOption('#month', '11');
   await p.waitForFunction(() => document.querySelector('#month').value === '11');
@@ -176,9 +252,29 @@ async function run(browser, base) {
   await p.click('#btn-focus');
   assert(!await roster.first().isVisible());
   await p.click('#btn-focus');
-  await p.click('#btn-remarks');
-  await p.fill('#remarks-list input[data-day="1"]', 'TEST REMARK');
-  await p.click('#remarks-form button[type="submit"]');
+  await p.click('[data-remark-day="30"]');
+  assert.equal(await p.locator('#remarks-dialog[open]').count(),0);
+  const longRemark = '抵港 <AB> & ' + '装卸作业'.repeat(45);
+  await p.fill('.remark-editor', longRemark);
+  await p.keyboard.press('Enter');
+  await p.click('[data-remark-day="1"]');
+  await p.fill('.remark-editor','TEST REMARK');
+  await p.keyboard.press('Enter');
+  assert.equal(await p.getAttribute('.remark-editor:focus','aria-label'),'2 日备注');
+  const oldNote = await p.inputValue('.remark-editor');
+  await p.fill('.remark-editor','DISCARD');
+  await p.keyboard.press('Escape');
+  assert.equal(await p.textContent('[data-remark-day="2"]'),oldNote);
+  await p.keyboard.press('Control+z');
+  assert.notEqual(await p.textContent('[data-remark-day="1"]'),'TEST REMARK');
+  await p.keyboard.press('Control+y');
+  assert.equal(await p.getAttribute('[data-remark-day="30"]', 'title'), longRemark);
+  assert.equal(await p.textContent('[data-remark-day="30"]'), longRemark);
+  assert.equal(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
+  await roster.first().click();
+  assert.notEqual(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
+  await roster.nth(4).click();
+  assert.equal(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
   await p.click('#btn-bars');
   await p.click('#btn-night');
   await p.setViewportSize({width: 1366, height: 864});
@@ -190,6 +286,7 @@ async function run(browser, base) {
   await p.reload();
   await ready();
   assert.equal(await p.textContent('#ship-label'), 'TEST VESSEL');
+  assert.equal(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
   for (const id of ['bars', 'compact', 'night']) assert.equal(await p.getAttribute('#btn-' + id, 'aria-pressed'), 'true');
   await p.click('#btn-remarks');
   assert.equal(await p.inputValue('#remarks-list input[data-day="1"]'), 'TEST REMARK');
@@ -215,8 +312,76 @@ async function run(browser, base) {
   await p.evaluate(() => localStorage.clear());
   console.log('PASS monthly autosave, reload, display preferences and folding');
 
+  // The active period must drive the grid and prefill even after reload.
+  await roster.nth(7).click();
+  assert.equal(await p.locator('.day-row.inactive').count(), 13);
+  await p.click('#btn-edit');
+  await p.selectOption('#f-startDay','17');
+  await p.selectOption('#f-startSlot','25');
+  await p.selectOption('#f-endSlot','24');
+  await p.click('#crew-form button[type=submit]');
+  assert.match(await p.textContent('#crew-error'), /晚于/);
+  await p.selectOption('#f-endSlot','38');
+  await p.fill('#f-crewId','DEMO-ID-8');
+  await p.click('#crew-form button[type=submit]');
+  await ready();
+  assert.equal(await p.locator('td.cell').count(),13);
+  assert.equal(await p.locator('[data-remark-day]').count(),1);
+  assert.equal(await dayRow(1).locator('.daily-overtime').textContent(), '—');
+  // Guarantee a nonempty target even with the anonymous demo's blank remarks.
+  await first.focus();
+  await p.keyboard.press('X');
+  await checkHours(17);
+  await ready();
+  await p.click('#btn-page1');
+  confirm();
+  await p.click('#page1-prefill-current');
+  await ready();
+  await p.waitForFunction(() => document.querySelector('#draft-status').textContent.startsWith('已保存'));
+  await p.reload();
+  await ready();
+  assert.equal(await p.locator('td.cell').count(),13);
+  assert.equal(await p.locator('.inactive-slot').count(),35);
+  await p.click('#btn-edit');
+  assert.equal(await p.inputValue('#f-crewId'),'DEMO-ID-8');
+  await p.keyboard.press('Escape');
+  console.log('PASS partial-day validation, prefill and restored service range');
+
+  // Earlier we cleared the roster. Create a 16-hour overnight shift explicitly.
+  await roster.nth(3).click();
+  await p.locator('td.cell[data-day="30"][data-slot="40"]').focus();
+  for (let i = 0; i < 8; i++) await p.keyboard.press('v');
+  await ready();
+  assert.equal((await row(30)).slice(-8),'VVVVVVVV');
+  confirm();
+  await p.selectOption('#month','12');
+  await p.waitForFunction(() => document.querySelector('#month').value === '12');
+  await ready();
+  await first.focus();
+  for (let i = 0; i < 24; i++) await p.keyboard.press('v');
+  await ready();
+  assert.equal((await row(1)).slice(0,24),'V'.repeat(24));
+  assert.match(await p.textContent('#crew-sheet'), /已接上月/);
+  await p.click('#crew-violation-chip');
+  await p.selectOption('#reasons-rule-filter','R5');
+  assert.match(await p.textContent('.reason-card'), /11-30 20:00.*12-01 12:00.*16.0h/);
+  await p.locator('.reason-card').first().press('Enter');
+  assert.equal(await p.locator('.window-cell').count(), 24);
+  await p.click('#review-close');
+  confirm();
+  await p.selectOption('#month','11');
+  await p.waitForFunction(() => document.querySelector('#month').value === '11');
+  await ready();
+  await roster.nth(3).click();
+  await p.click('#crew-violation-chip');
+  await p.selectOption('#reasons-rule-filter','R5');
+  assert.match(await p.textContent('.reason-card'), /11-30 20:00.*12-01 12:00.*16.0h/);
+  await p.locator('.reason-card').first().press('Enter');
+  assert.equal(await p.locator('.window-cell').count(), 8);
+  console.log('PASS cross-month saved drafts, both sides and clipped highlights');
+
   // CSS viewport sizes include 1920x1080 at 125% and 150%, and small displays.
-  for (const [width, height, minimum] of [[1920,1080,25],[1536,864,17],[1440,1000,22],
+  for (const [width, height, minimum] of [[1920,1080,30],[1920,920,30],[1536,864,17],[1440,1000,22],
     [1366,768,24],[1280,720,21],[1093,614,17],[1024,768,24],[900,700,0],[390,844,0]]) {
     await p.setViewportSize({ width, height });
     await p.goto(base + '/?demo=1');
@@ -237,6 +402,62 @@ async function run(browser, base) {
     assert.equal(rects.overflow, 0);
     if (width >= 1024) assert.equal(rects.gridOverflow, 0);
     assert(rects.selected && rects.rows >= minimum);
+    if (width === 1920) {
+      assert(await p.evaluate(() => {
+        const rect = sel => document.querySelector(sel).getBoundingClientRect();
+        return rect('td.cell[data-slot="47"]').right <= rect('td.daily-total').left + 1 &&
+          rect('td.daily-remark').width >= 220 && rect('td.daily-remark').right <= innerWidth &&
+          rect('td.daily-overtime').right <= rect('td.daily-remark').left + 1;
+      }));
+      if (height === 920) {
+        // Exercise real editing in the isolated demo, including a full month.
+        await roster.nth(2).click();
+        await p.click('#btn-remarks');
+        await p.click('#remarks-clear-btn');
+        const notes = ['AT SEA', 'ARRIVAL', 'IN PORT', 'DEPARTURE', 'AT SEA', 'FIRE DRILL', 'AT SEA'];
+        for (const [i, note] of notes.entries()) {
+          await p.fill('#remarks-list input[data-day="' + (i+1) + '"]', note);
+        }
+        await p.click('#remarks-form button[type=submit]');
+        await ready();
+        await p.waitForSelector('#toast.show', { state: 'hidden' });
+        await shot('desktop-1080p');
+        await p.click('td.cell[data-day="3"][data-slot="24"]');
+        await p.click('td.cell[data-day="8"][data-slot="31"]',{modifiers:['Shift']});
+        await p.keyboard.press('Control+c');
+        await p.click('td.cell[data-day="13"][data-slot="10"]');
+        await p.click('td.cell[data-day="18"][data-slot="17"]',{modifiers:['Shift']});
+        await p.waitForSelector('#toast.show',{state:'hidden'});
+        await shot('copy');
+        await p.keyboard.press('Escape');
+        await p.click('[data-remark-day="8"]');
+        await p.fill('.remark-editor','CARGO WATCH');
+        await shot('inline');
+        await p.keyboard.press('Escape');
+        await p.click('td.cell[data-day="2"][data-slot="12"]');
+        await p.click('td.cell[data-day="10"][data-slot="19"]',{modifiers:['Shift']});
+        await p.click('td.cell[data-day="7"][data-slot="18"]',{button:'right'});
+        await p.hover('#grid-menu [data-panel="fill"]');
+        if (process.env.OM35_SCREENSHOTS) await p.screenshot({path:path.join(process.env.OM35_SCREENSHOTS,'selection.png')});
+        await p.keyboard.press('Escape');
+        await p.keyboard.press('Escape');
+        confirm();
+        await p.selectOption('#month', '12');
+        await p.waitForSelector('tr.day-row[data-day="31"]');
+        await ready();
+        assert.equal(await p.textContent('[data-remark-day="1"]'), '');
+        assert(await p.evaluate(() => {
+          const grid = document.querySelector('#grid-scroll');
+          return grid.scrollHeight <= grid.clientHeight && grid.scrollWidth <= grid.clientWidth;
+        }));
+      }
+    }
+    if (width === 390) {
+      await first.focus();
+      await p.keyboard.press('End');
+      assert(await p.evaluate(() => document.activeElement.getBoundingClientRect().right <=
+        document.querySelector('th.daily-total').getBoundingClientRect().left + 1));
+    }
     if ([1366, 1024].includes(width)) await shot('desktop-' + width);
   }
   // Exercise the maximum roster with an isolated sample; analysis and export
@@ -257,9 +478,9 @@ async function run(browser, base) {
   await roster.last().click();
   assert.equal(await p.textContent('#crew-name'), 'TEST 80');
   const before = await row(1);
-  await p.click(before[0] === 'X' ? '.brush-v' : '.brush-x');
   const initialY = (await first.boundingBox()).y;
   await first.click();
+  await p.click(before[0] === 'X' ? '.toolbar .brush-v' : '.toolbar .brush-x');
   assert.equal((await first.boundingBox()).y, initialY);
   await ready();
   const after = await row(1);

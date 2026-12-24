@@ -205,3 +205,8 @@ dialog.modal-page1 { width: min(96vw, 1100px); }
 .page1-foot { row-gap: 6px; }
 .page1-foot .btn { height: 34px; }
 .page1-foot .spacer { flex: 1 1 8px; }
+#add-event { margin: 12px 0 4px; border-color: var(--line-strong); }
+.event-row { margin: 10px 0; padding: 12px; background: var(--paper); border-radius: 8px; }
+.event-row button { justify-self: start; }
+#event-error { font-size: 13px; color: var(--red); }
+@media (max-width: 550px) { .event-row { grid-template-columns: 1fr; } }

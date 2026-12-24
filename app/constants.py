@@ -1,4 +1,4 @@
-"""Shared constants for the OM35 work/rest checker (v2.1, R1/R2/R4/R5)."""
+"""Shared constants for the OM35 work/rest checker."""
 from __future__ import annotations
 
 MONTH_NAMES = [
@@ -46,21 +46,33 @@ for _alias, _base in {
 }.items():
     RANK_SHEET_BASE.setdefault(_alias, _base)
 
-# v2.1 approved rule constants: all rest is checked in rolling windows that
-# stay inside the entered month.  There are no independent work-hour limits.
-# R3 ("at most two rest periods per 24 h") was removed by user decision.
+# Liberia MLC-003 §§3.3.1–3.3.3, ordinary minimum rest (no exceptions).
 LIMITS = {
     "rest24": 10.0,          # R1: minimum rest in any rolling 24 h
     "rest7d": 77.0,          # R2: minimum rest in any rolling 7 days
-    "longRest": 6.0,         # R4: at least one complete rest span >= 6 h per 24 h
+    "longRest": 6.0,         # R4: at least one in-window rest span >= 6 h per 24 h
     "gapRest": 14.0,         # R5: max work gap between consecutive rest spans
 }
 
+RULE_PROFILE = {
+    "version": "LR-2025.04/2.5",
+    "basis": "利比里亚 MLC-003（04/25）§§3.3.1–3.3.5",
+    "scope": "全员按常规最低休息要求初筛，不自动适用例外。",
+}
+
 RULES = {
-    "R1": {"short": "24h 休息 ≥10h", "title": "24小时休息不足"},
-    "R2": {"short": "7天 休息 ≥77h", "title": "7天休息不足"},
-    "R4": {"short": "一段连续休息 ≥6h", "title": "24小时内没有连续 6 小时休息"},
-    "R5": {"short": "相邻休息段工作间隔 ≤14h", "title": "相邻休息段间隔超过 14 小时"},
+    "R1": {"short": f"24h 休息 ≥{LIMITS['rest24']:g}h", "title": "24小时休息不足",
+           "description": f"逐半小时检查连续 24 小时，休息合计至少 {LIMITS['rest24']:g} 小时。"},
+    "R2": {"short": f"7天 休息 ≥{LIMITS['rest7d']:g}h", "title": "7天休息不足",
+           "description": f"每个完整的 168 小时窗口内，休息合计至少 {LIMITS['rest7d']:g} 小时。"},
+    "R3": {"short": f"两段休息合计 ≥{LIMITS['rest24']:g}h", "title": "24小时内最长两段休息合计不足",
+           "description": f"复工后 24 小时内，最长两段休息合计至少 {LIMITS['rest24']:g} 小时。允许额外休息。若总量已不足，由 R1 提示。"},
+    "R4": {"short": f"一段连续休息 ≥{LIMITS['longRest']:g}h",
+           "title": f"24小时内没有连续 {LIMITS['longRest']:g} 小时休息",
+           "description": f"复工后 24 小时内，至少一段连续休息达到 {LIMITS['longRest']:g} 小时。只计算落在窗口内的部分。"},
+    "R5": {"short": f"相邻休息段间隔 ≤{LIMITS['gapRest']:g}h",
+           "title": f"相邻休息段间隔超过 {LIMITS['gapRest']:g} 小时",
+           "description": f"相邻两段休息之间的间隔不得超过 {LIMITS['gapRest']:g} 小时。"},
 }
 
 # Worksheet names reserved by the template.

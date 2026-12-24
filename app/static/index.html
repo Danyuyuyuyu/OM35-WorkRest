@@ -39,6 +39,7 @@
           <label>船名<input id="ship-name" maxlength="60" spellcheck="false"></label>
           <label>IMO 编号<input id="ship-imo" maxlength="24" spellcheck="false"></label>
           <label>船旗<input id="ship-flag" maxlength="40" spellcheck="false"></label>
+          <label>排班表更新日（可留空）<input id="ship-updated" type="date"></label>
           <button class="btn btn-primary" id="ship-done">完成</button>
         </div>
       </details>
@@ -87,21 +88,26 @@
           <button id="crew-violation-chip" aria-controls="reasons-panel">检查中…</button>
         </div>
         <div class="toolbar">
-          <div class="brush-group" role="group" aria-label="选择画笔">
-            <button class="brush-btn brush-v" data-brush="V" title="工作（V）"><b>V</b>工作</button>
-            <button class="brush-btn brush-x" data-brush="X" title="加班（X）"><b>X</b>加班</button>
-            <button class="brush-btn brush-rest" data-brush="0" title="休息（0 或 Delete）"><b>0</b>休息</button>
+          <div class="brush-group" role="group" aria-label="填充选区">
+            <button class="brush-btn brush-v" data-action="V" title="选区填为工作 (V)"><b>V</b>工作</button>
+            <button class="brush-btn brush-x" data-action="X" title="选区填为加班 (X)"><b>X</b>加班</button>
+            <button class="brush-btn brush-rest" data-action="0" title="清除选区并计为休息 (B / Delete)"><b>B</b>休息</button>
           </div>
+          <span class="divider"></span>
+          <button data-action="copy" title="复制 (Ctrl+C)">复制</button>
+          <button data-action="paste" title="粘贴 (Ctrl+V)">粘贴</button>
+          <button data-panel="fill" title="按 PAGE 1 排班填充选区">快速填充 ▾</button>
+          <button data-panel="notes" title="为选中日期添加备注">常用备注 ▾</button>
           <span class="divider"></span>
           <button id="btn-undo" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled><svg><use href="#back"/></svg></button>
           <button id="btn-redo" title="重做 (Ctrl+Y)" aria-label="重做" disabled><svg><use href="#back"/></svg></button>
           <span class="grow"></span>
-          <button id="btn-remarks" title="备注" aria-label="备注"><svg><use href="#notes"/></svg><span>备注</span></button>
+          <button id="btn-remarks" title="备注与事件复核" aria-label="备注与事件复核"><svg><use href="#notes"/></svg><span>备注与事件</span></button>
           <button id="btn-bars" title="切换连续时间条" aria-label="时间条"><svg><use href="#bars"/></svg><span>时间条</span></button>
           <button id="btn-focus" title="切换名单" aria-label="切换名单"><svg><use href="#panel"/></svg><span>专注录入</span></button>
         </div>
         <div id="grid-scroll" class="grid-scroll" tabindex="0" aria-label="工时表格，可滚动">
-          <table id="schedule-grid" aria-label="每格半小时，空白 = 休息，V 和 X 均计为工作"></table>
+          <table id="schedule-grid" aria-label="框选后右键或按 V 工作、X 加班、B 休息。每格半小时，空白为休息"></table>
         </div>
         <section id="reasons-panel" aria-label="违规复核" hidden>
           <div class="review-head">
@@ -122,13 +128,51 @@
       <button id="draft-status" aria-live="polite"></button>
       <span id="save-state"><span class="save-text"></span></span>
       <span class="grow"></span>
+      <span id="clipboard-info" role="status" hidden></span>
       <span id="cursor-info"></span>
-      <span class="legend">每格 30 分钟 · 空白 = 休息</span>
+      <span id="selection-info" hidden></span><span class="legend">30 分钟/格 · 框选后右键操作</span>
       <span id="analysis-time"></span>
       <button id="review-open">全船复核 ↑</button>
     </footer>
   </div>
 
+  <div id="grid-menu" class="grid-menu" role="group" aria-label="选区操作" hidden>
+    <div class="menu-summary"></div>
+    <div class="menu-pair"><button data-action="V" class="brush-v"><b>V</b>工作</button><button data-action="X" class="brush-x"><b>X</b>加班</button></div>
+    <button data-action="0">休息 / 清除<kbd>B · Del</kbd></button>
+    <hr>
+    <button data-action="cut">剪切<kbd>Ctrl+X</kbd></button>
+    <button data-action="copy">复制<kbd>Ctrl+C</kbd></button>
+    <button data-action="paste">粘贴<kbd>Ctrl+V</kbd></button>
+    <hr>
+    <button data-panel="fill">快速填充为<kbd>›</kbd></button>
+    <button data-panel="notes">常用备注<kbd>›</kbd></button>
+    <hr>
+    <button data-action="undo">撤销<kbd>Ctrl+Z</kbd></button>
+    <button data-action="redo">重做<kbd>Ctrl+Y</kbd></button>
+  </div>
+  <div id="grid-submenu" class="grid-menu" role="group" aria-label="填充选项" hidden>
+    <div id="quick-fill">
+      <div class="menu-summary">PAGE 1 · 保留加班 X</div>
+      <button data-action="sea">海上<kbd>At Sea</kbd></button>
+      <button data-action="port">在港<kbd>In Port</kbd></button>
+      <hr><label><input type="checkbox" id="sync-remark"> 同步填写空白备注</label>
+    </div>
+    <div id="quick-notes" hidden>
+      <div class="menu-summary">所选日期 · 每日备注</div>
+      <div id="note-options"></div>
+      <hr><button data-action="custom">自定义备注…</button>
+      <button data-action="manage">管理常用备注…</button>
+    </div>
+  </div>
+  <dialog id="note-dialog" class="modal">
+    <form class="modal-form" id="note-form">
+      <div class="modal-head"><h3 id="note-title"></h3><button type="button" data-close aria-label="关闭">×</button></div>
+      <div class="modal-body"><label id="note-help" for="note-text"></label>
+        <textarea id="note-text" rows="7"></textarea></div>
+      <div class="modal-foot"><button type="button" data-close>取消</button><button class="btn btn-primary" type="submit">保存</button></div>
+    </form>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <div id="fatal" class="fatal" hidden>
@@ -158,12 +202,26 @@
           </label>
           <label class="form-field">
             <span>姓名 <em>Name</em></span>
-            <input id="f-name" type="text" maxlength="40" autocomplete="off" placeholder="如 WANG XIQIN">
+            <input id="f-name" type="text" maxlength="40" autocomplete="off" placeholder="船员姓名">
           </label>
           <label class="form-field form-field-wide">
             <span>工作表名 <em>Worksheet</em></span>
             <input id="f-sheet" type="text" maxlength="31" autocomplete="off" placeholder="导出 Excel 中的页签名称">
             <small>每人一张工作表；名称在文件内必须唯一，不能包含 : \ / ? * [ ] 等字符，也不能用 PAGE 1 / PAGE 3。</small>
+          </label>
+          <label class="form-field form-field-wide">
+            <span>船员编号 <em>跨月匹配 · 选填</em></span>
+            <input id="f-crewId" maxlength="40" autocomplete="off" placeholder="未填时按唯一姓名匹配，相邻月份应保持一致">
+          </label>
+          <label class="form-field">
+            <span>本月起始日（含）</span>
+            <select id="f-startDay"></select>
+            <select id="f-startSlot" aria-label="起始时刻"></select>
+          </label>
+          <label class="form-field">
+            <span>本月截止日（含）</span>
+            <select id="f-endDay"></select>
+            <select id="f-endSlot" aria-label="截止时刻"></select>
           </label>
           <label class="form-field form-field-wide">
             <span>值班 <em>WatchKeeper</em></span>
@@ -173,7 +231,7 @@
             </select>
           </label>
         </div>
-        <p class="form-hint">每位人员按所选月份整月填写（1 日至月末）；空白格 = 休息，V/X = 工作。增删人员或修改姓名不会清空已有 V/X 与备注。</p>
+        <p class="form-hint">按上下船时间选择本月有效范围，含起始时刻，不含截止时刻。范围外的工时和备注只保留在草稿中，不计入检查或导出。更换船员请新增人员，避免沿用原记录。</p>
         <div id="crew-error" class="form-error" hidden></div>
       </div>
       <footer class="modal-foot">
@@ -195,14 +253,18 @@
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>
       <div class="modal-body">
-        <p class="form-hint">对应 Excel 中每行的 Remark 栏（如航次、港口、作业记录），显示所选月份全部日期；可留空。备注不参与 V/X 合规检查。</p>
+        <p class="form-hint">事件与备注写入当日 Excel 的 Remark 栏。跨午夜事件请分日登记，补休填写实际船时。请同时核对网格，事件不会改写工时或取消告警。</p>
+        <button type="button" id="add-event" class="btn btn-outline">＋ 登记召回、应急或例外</button>
+        <div id="event-list"></div>
+        <p id="event-error" role="alert"></p>
+        <strong>每日备注</strong>
         <div id="remarks-list" class="remarks-list"></div>
       </div>
       <footer class="modal-foot">
-        <button type="button" id="remarks-clear-btn" class="btn btn-small btn-outline">清空全部备注</button>
+        <button type="button" id="remarks-clear-btn" class="btn btn-small btn-outline">清空每日备注</button>
         <span class="spacer"></span>
         <button type="button" class="btn btn-outline" data-close>取消</button>
-        <button type="submit" class="btn btn-primary">保存备注</button>
+        <button type="submit" class="btn btn-primary">保存备注与事件</button>
       </footer>
     </form>
   </dialog>
@@ -217,7 +279,7 @@
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>
       <div class="modal-body page1-body">
-        <p class="page1-intro"><strong>PAGE 1 是软件内的排班模板，只作为预填来源，不直接参与检查。</strong>按职位分别设置海上 / 在港的工作时段；判定始终以每位人员最终的 V/X 与空白为准，保存本设置不会修改任何 V/X。导出 Excel 时会写入当前编辑后的 PAGE 1 排班与合计。</p>
+        <p class="page1-intro"><strong>PAGE 1 是软件内的排班模板，只作为预填来源，不直接参与检查。</strong>按职位分别设置海上 / 在港的工作时段；判定始终以每位人员实际记录为准，保存本设置不会修改任何 V/X。导出 Excel 时会写入当前编辑后的 PAGE 1 排班与合计。</p>
         <p class="page1-format"><strong>输入格式：</strong>HHMM-HHMM（也支持 HH:MM-HH:MM 与 3–4 位数字）；多个时段用空格、逗号、分号、顿号或换行分隔；允许跨午夜（如 2200-0600）与 2400 结束（如 2000-2400）；分钟须为 00 或 30；留空 = 全天无工作（休息）；每个排班最多 12 段。</p>
         <div class="page1-prefill" role="group" aria-labelledby="page1-prefill-title">
           <div class="page1-prefill-head">
@@ -226,7 +288,7 @@
             <label class="page1-radio"><input type="radio" name="page1-prefill-col" value="sea" checked> 海上（At Sea）</label>
             <label class="page1-radio"><input type="radio" name="page1-prefill-col" value="port"> 在港（In Port）</label>
           </div>
-          <p class="page1-prefill-note">预填会把每位匹配人员<strong>整月</strong>的 V/X 覆盖为所选排班：工作时段填 <b>V</b>，其余时段留空为休息；保留姓名、职位、工作表与备注。若目标已有 V/X 或备注，会先请你确认（备注保留、不会被修改）。</p>
+          <p class="page1-prefill-note">预填会把每位匹配人员<strong>有效日期内</strong>的 V/X 覆盖为所选排班：工作时段填 <b>V</b>，其余计为休息。保留已有加班 X；保留姓名、职位、工作表与备注。若目标已有记录，会先请你确认（备注保留、不会被修改）。</p>
           <p class="page1-ab-note">通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。其他未匹配到 PAGE 1 的职位会跳过并提示。</p>
           <div class="page1-prefill-actions" role="group" aria-label="按 PAGE 1 生成当前 V/X">
             <span class="prefill-actions-label">生成并覆盖当前 V/X：</span>
@@ -265,7 +327,7 @@
       <header class="modal-head">
         <div>
           <p class="eyebrow">RULEBOOK · 判定口径</p>
-          <h3 id="rules-title">规则 R1、R2、R4、R5 说明</h3>
+          <h3 id="rules-title">规则 R1–R5 说明</h3>
         </div>
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>

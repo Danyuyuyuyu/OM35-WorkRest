@@ -3,7 +3,6 @@
 export const state = {
   data: null,
   selected: 0,
-  brush: 'V',
   dirty: false,
   exportedAt: null,
   editVersion: 0,

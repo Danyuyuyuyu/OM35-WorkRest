@@ -22,9 +22,10 @@ export async function loadBootstrap() {
    old result hidden while showing a clear failure message. */
 export async function analyzeSnapshot(snapshot) {
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (new URLSearchParams(location.search).get('demo') !== '1') headers['X-OM35-Draft'] = '1';
     const res = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers,
       body: JSON.stringify(snapshot)
     });
     let payload = null;

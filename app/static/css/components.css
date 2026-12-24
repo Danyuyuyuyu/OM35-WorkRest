@@ -91,13 +91,9 @@ aside { width: var(--rail); background: var(--paper); border-right: 1px solid va
 .brush-group { gap: 5px; }
 .brush-btn { min-width: 77px; font-weight: 600; }
 .brush-btn b { width: 20px; border-radius: 4px; font: 700 13px/20px var(--font-num); }
-.brush-v b, .brush-v.active { color: var(--work-ink); background: var(--accent-bg); }
-.brush-x b, .brush-x.active { color: var(--extra-ink); background: var(--extra-bg); }
-.brush-rest b, .brush-rest.active, .toolbar > [aria-pressed=true] { color: var(--ink); background: var(--paper); }
-.brush-group .brush-btn.active, .toolbar > [aria-pressed=true] { border-color: currentColor; }
-.brush-btn.active b { background: var(--work-ink); color: var(--card); }
-.brush-x.active b { background: var(--extra-ink); }
-.brush-rest.active b { background: var(--muted); }
+.brush-v b { color: var(--work-ink); background: var(--accent-bg); }
+.brush-x b { color: var(--extra-ink); background: var(--extra-bg); }
+.brush-rest b, .toolbar > [aria-pressed=true] { color: var(--ink); background: var(--paper); }
 .divider { width: 1px; height: 20px; background: var(--line); margin-inline: 8px; }
 #btn-redo svg { transform: scaleX(-1); }
 .statusbar { background: var(--paper); color: var(--muted); height: 36px; flex: none; padding: 0 12px; gap: 19px; font-size: 12px; border-top: 1px solid var(--line); white-space: nowrap; }

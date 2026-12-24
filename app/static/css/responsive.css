@@ -14,6 +14,15 @@
 .compact .day-inner { gap: 4px; }
 .compact .review-head { padding-block: 2px; }
 .compact #check-stats b { font-size: 13px; }
+/* Leave room for the browser chrome on a 1080p desktop. */
+@media (min-width: 1600px) and (min-height: 900px) {
+  :root:not(.compact) #schedule-grid {
+    --row-h: clamp(19px, (100dvh - 274px) / var(--month-days) - 1px, 27px);
+  }
+}
+@media (max-width: 1279px) {
+  #schedule-grid { --cell-w: 14px; }
+}
 @media (max-width: 1199px) {
   :root, :root.compact { --rail: 184px; --day-w: 62px; --total-w: 42px; --cell-w: 14px; --pad: 12px; }
   .offline, .corner small { display: none; }
@@ -29,6 +38,12 @@
   .toolbar { gap: 1px; }
   .brand { padding-right: 10px; }
   .statusbar { gap: 12px; }
+}
+@media (max-width: 1099px) {
+  #schedule-grid { --cell-w: 12px; --remark-w: 94px; }
+  #schedule-grid .half-head { font-size: 9px; }
+  .daily-remark small { display: none; }
+  .daily-remark button { font-size: 12px; padding-inline: 5px; }
 }
 @media (max-width: 959px) {
   aside { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 225px; box-shadow: 5px 0 15px #00132433; }
@@ -78,4 +93,13 @@
   .modal-head h3 { font-size: 17px; }
   .page1-intro, .page1-format, .page1-prefill-note { line-height: 1.4; }
   .page1-intro { padding: 3px 8px; }
+}
+@media (max-width: 1240px) {
+  .toolbar button { padding-inline: 5px; }
+  .brush-btn { min-width: 60px; }
+  .toolbar > button > span { display: none; }
+}
+@media (max-width: 760px) {
+  .toolbar { overflow-x: auto; }
+  .toolbar button { min-width: 28px; flex: none; }
 }

@@ -18,7 +18,7 @@ export async function onMonthChange() {
     if (!await flushDraft()) return;
     const draft = await readDraft(year * 100 + month);
     const action = draft ? '打开本机草稿（' + draft.data.ship.name + '）'
-      : '沿用当前船舶、名单和排班模板，新月份的工时与备注为空';
+      : '沿用当前船舶、名单和排班模板，新月份的空白按休息计算';
     if (!confirm(`切换到 ${year} 年 ${month} 月？\n${action}。` + (demo ? '\n示例窗口不会保存当前修改。' : ''))) return;
     useDraft(draft);
     state.reasonsFilter = 'selected';
@@ -30,7 +30,7 @@ export async function onMonthChange() {
       state.autoPick = false;
       scheduleAnalyze(30, true);
     } else {
-      const crew = state.data.crew.map(person => ({ ...person, marks: [], remarks: {} }));
+      const crew = state.data.crew.map(person => ({ ...person, startDay: 1, startSlot: 0, endSlot: 48, endDay: daysInMonth(year, month), marks: Array(daysInMonth(year, month)).fill("0".repeat(48)), remarks: {}, events: [] }));
       state.data = { ...state.data, year, month, crew };
       commitEdit({ full: true });
     }
@@ -45,8 +45,8 @@ export async function onMonthChange() {
 
 export function onClearHours() {
   if (!state.data) return;
-  if (!hasAnyMarks(state.data)) { showToast('当前没有 V/X 记录可清空。'); return; }
-  const ok = window.confirm('将清空所有人员的 V/X 记录（人员、船舶信息与备注保留），是否继续？');
+  if (!hasAnyMarks(state.data)) { showToast('当前没有工时记录可清空。'); return; }
+  const ok = window.confirm('将清空所有人员的工时记录，空白计为休息（人员、船舶信息、备注与事件保留），是否继续？');
   if (!ok) return;
   state.data.crew.forEach((c) => {
     if (!hasAnyMarks({ crew: [c] })) return;
@@ -54,5 +54,5 @@ export function onClearHours() {
     c.marks = Array.from({ length: daysInMonth() }, () => '0'.repeat(48));
   });
   commitEdit({ full: true });
-  showToast('已清空所有人员的 V/X 记录；备注保留。', 'ok', 3200);
+  showToast('已清空所有人员的工时记录；备注与事件保留。', 'ok', 3200);
 }

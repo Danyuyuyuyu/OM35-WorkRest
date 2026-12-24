@@ -31,7 +31,6 @@ export const PAGE1_RANK_ALIASES = { BSN: 'BOSUN', COOK: 'C/COOK', CO: 'C/O', '2O
 const PAGE1_CLOCK_RE = /^(?:(\d{1,2}):(\d{2})|(\d{3,4}))$/;
 const PAGE1_INTERVAL_SRC = '(\\d{1,2}:\\d{2}|\\d{3,4})\\s*[-–—~～至]\\s*(\\d{1,2}:\\d{2}|\\d{3,4})';
 const PAGE1_SEPARATORS = ' \t\r\n,，;；、';
-export const PAGE1_LIMITS_FALLBACK = { rest24: 10, rest7d: 77, longRest: 6, gapRest: 14 };
 
 export function normalizePage1Rank(raw) {
   return String(raw == null ? '' : raw).trim().toUpperCase().replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ');

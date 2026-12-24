@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from app.checker import ValidationError, normalize_state
+from app.records import ValidationError, normalize_state
 
 DEFAULT_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "OM35-WorkRest" / "drafts.sqlite3"
 
@@ -37,13 +37,31 @@ def draft_request(path: Path, request: dict) -> dict | None:
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA synchronous=FULL")
         if action == "read":
+            # Only a save initializes the schema. Let actual SQLite errors propagate.
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='drafts' COLLATE NOCASE"
+            ).fetchone():
+                return None
             row = db.execute(
                 "SELECT revision, saved, selected, payload FROM drafts "
                 "WHERE ? IS NULL OR period = ? ORDER BY revision DESC LIMIT 1", (period, period)
             ).fetchone()
             if not row:
                 return None
-            return dict(revision=row[0], saved=row[1], selected=row[2], data=normalize_state(json.loads(row[3])))
+            payload = json.loads(row[3])
+            # Convert only legacy draft symbols. Do not rewrite the stored
+            # snapshot until the user actually edits and saves the month.
+            converted = 0
+            for person in payload.get("crew", []):
+                for i, marks in enumerate(person.get("marks") or []):
+                    if isinstance(marks, str):
+                        converted += marks.count("B") + marks.count("?")
+                        person["marks"][i] = marks.replace("B", "0").replace("?", "0")
+            data = normalize_state(payload)
+            result = dict(revision=row[0], saved=row[1], selected=row[2], data=data)
+            if converted:
+                result["convertedSlots"] = converted
+            return result
 
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS drafts (period INTEGER PRIMARY KEY, revision INTEGER, "
@@ -54,5 +72,5 @@ def draft_request(path: Path, request: dict) -> dict | None:
         version = db.execute("SELECT COALESCE(MAX(revision),0)+1 FROM drafts").fetchone()[0]
         saved = datetime.now().astimezone().isoformat(timespec="seconds")
         db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?,?,?)",
-                   (period, version, saved, selected, json.dumps(data, ensure_ascii=False)))
+                   (period, version, saved, selected, json.dumps(dict(data, recordVersion=3), ensure_ascii=False)))
         return dict(revision=version, saved=saved)

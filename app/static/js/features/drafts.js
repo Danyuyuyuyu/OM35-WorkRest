@@ -3,6 +3,8 @@ import { state } from '../core/store.js';
 import { requestDraft } from '../core/api.js';
 
 export const demo = new URLSearchParams(location.search).get('demo') === '1';
+const updates = !demo && typeof BroadcastChannel !== 'undefined' ?
+  new BroadcastChannel('om35-month-saved') : null;
 let revision = 0;
 let pending = false;
 let holding = false;
@@ -26,6 +28,7 @@ export function useDraft(draft) {
     state.data = draft.data;
     state.selected = draft.selected;
     status('已恢复本机草稿');
+    if (draft.convertedSlots) window.alert('旧草稿中有 ' + draft.convertedSlots + ' 个旧标记（? 或旧 B）已按空白休息处理。请核对实际工时。');
   } else status(demo ? '示例窗口 · 不保存' : '编辑后自动保存');
 }
 
@@ -52,6 +55,7 @@ async function drain() {
         action: 'save', revision, data: state.data, selected: state.selected
       });
       revision = result.revision;
+      updates?.postMessage(state.data.year * 12 + state.data.month);
       if (!pending) status('已保存到本机 ' + timeHMS(new Date(result.saved)));
     }
     return !pending;
@@ -74,7 +78,11 @@ export function flushDraft() {
   return writing;
 }
 
-export function bindDrafts() {
+export function bindDrafts(onNeighborSaved) {
+  updates?.addEventListener('message', e => {
+    const current = state.data.year * 12 + state.data.month;
+    if (!holding && Math.abs(e.data - current) === 1) onNeighborSaved();
+  });
   $('#draft-status').disabled = demo;
   $('#draft-status').addEventListener('click', () => {
     if (!revision && !unsaved()) queueSave();

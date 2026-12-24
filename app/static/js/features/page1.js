@@ -3,7 +3,7 @@
 import { $, $$, esc, showToast } from '../core/dom.js';
 import { state, boot, crew } from '../core/store.js';
 import { rememberMarks } from '../core/history.js';
-import { daysInMonth } from '../core/date.js';
+import { daysInMonth, inService } from '../core/date.js';
 import {
   parsePage1Schedule, formatPage1Hours, currentPage1Rows, defaultPage1,
   matchPage1Rows, crewUnmatchedLabel
@@ -166,16 +166,19 @@ export function prefillFromPage1(scope) {
     return hasAnyMarks({ crew: [m.crew] }) || hasAnyRemarks({ crew: [m.crew] });
   });
   if (needConfirm) {
-    const message = '即将按“' + colLabel + '”PAGE 1 排班覆盖 ' + matched.length + ' 名人员的整月 V/X（其中有人已有 V/X 或备注；备注会保留，姓名、职位、工作表不变）。\n\n原有 V/X（含 X 加班）将被替换：工作时段填 V，其余时段为空白休息。\n\n是否继续？';
+    const message = '即将按“' + colLabel + '”PAGE 1 排班覆盖 ' + matched.length + ' 名人员记录期内的常规工时（保留备注与事件）。\n\n工作时段填 V，其余计为休息，保留原有加班 X。\n\n是否继续？';
     if (!window.confirm(message)) return;
   }
   const dim = daysInMonth();
   matched.forEach(function (m) {
     const parsed = col === 'port' ? m.row.portParsed : m.row.seaParsed;
     const row = Array.from({ length: 48 }, (_, slot) => parsed.slots.has(slot) ? 'V' : '0').join('');
-    if (m.crew.marks.slice(0, dim).every(day => day === row) && m.crew.marks.length >= dim) return;
+    const { marks } = m.crew;
+    const filled = Array.from({ length: dim }, (_, i) => Array.from(row, (ch, slot) =>
+      inService(m.crew,i+1,slot) && marks[i]?.[slot] !== 'X' ? ch : marks[i]?.[slot] || '0').join(''));
+    if (filled.every((value, i) => value === marks[i])) return;
     rememberMarks(m.crew);
-    m.crew.marks = Array(dim).fill(row);
+    m.crew.marks = filled;
   });
   state.data.page1 = page1CanonicalRows(v);
   const dlg = $('#page1-dialog');
@@ -183,5 +186,5 @@ export function prefillFromPage1(scope) {
   commitEdit({ full: true });
   const unmatchedNote = unmatched.length ? '；未匹配已跳过：' + unmatched.map(crewUnmatchedLabel).join('、') : '';
   const abNote = match.viaAb ? '；通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。' : '';
-  showToast('已按' + colLabel + '排班预填 ' + matched.length + ' 名人员的整月 V/X，并保存 PAGE 1 设置' + unmatchedNote + abNote + '。', (unmatched.length || match.viaAb) ? '' : 'ok', (unmatched.length || match.viaAb) ? 9500 : 4600);
+  showToast('已按' + colLabel + '排班预填 ' + matched.length + ' 名人员的工作。已保留加班 X，空白计为休息，排班设置已保存' + unmatchedNote + abNote + '。', (unmatched.length || match.viaAb) ? '' : 'ok', (unmatched.length || match.viaAb) ? 9500 : 4600);
 }

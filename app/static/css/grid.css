@@ -1,35 +1,130 @@
 .grid-scroll { overflow: auto; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
 #schedule-grid {
+  --remark-w: clamp(100px, 20vw - 140px, 300px);
   border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%;
-  min-width: calc(var(--day-w) + 48 * var(--cell-w) + var(--total-w));
+  min-width: calc(var(--day-w) + 48 * var(--cell-w) + 2 * var(--total-w) + var(--remark-w));
   text-align: center; font: 600 13px var(--font-num); user-select: none;
 }
 #schedule-grid :is(td,th) { padding: 0; border-bottom: 1px solid var(--line); }
-#schedule-grid th, .daily-total { background: var(--paper); color: var(--muted); position: sticky; z-index: 1; }
+#schedule-grid th, .daily-total, .daily-overtime, .daily-remark { background: var(--paper); color: var(--muted); position: sticky; z-index: 1; }
 #schedule-grid thead th { z-index: 2; top: 0; }
 .hour-head, .half-head:nth-child(even), .day-head, .corner { border-right: 1px solid var(--line-strong); }
 .hour-head { height: var(--hour-h); }
 #schedule-grid .half-head { top: var(--hour-h); font-weight: 400; font-size: 10px; height: var(--half-h); }
 .corner, .day-head { width: var(--day-w); left: 0; font-family: var(--font-body); font-size: 12px; }
 .corner small { font-size: 10px; margin-left: 4px; }
-.daily-total { right: 0; width: var(--total-w); font-size: 12px; }
-#schedule-grid thead :is(.corner,.daily-total) { z-index: 3; font-family: var(--font-body); }
+.daily-total, .daily-overtime { width: var(--total-w); font-size: 12px; border-right: 1px solid var(--line); }
+.daily-total { right: calc(var(--total-w) + var(--remark-w)); }
+.daily-overtime { right: var(--remark-w); }
+.daily-remark { right: 0; width: var(--remark-w); font-size: 12px; }
+#schedule-grid thead :is(.corner,.daily-total,.daily-overtime,.daily-remark) { z-index: 3; font-family: var(--font-body); }
+#schedule-grid th.daily-overtime, #schedule-grid .has-overtime { color: var(--extra-ink); background: var(--extra-bg); }
+#schedule-grid th.daily-remark { text-align: left; padding-left: 10px; }
+.daily-remark small { margin-left: 4px; font-size: 11px; font-weight: 400; }
+#schedule-grid td.daily-remark { background: var(--card); }
+.daily-remark button {
+  display: block; width: 100%; height: var(--row-h); padding: 0 9px;
+  text-align: left; overflow: hidden; text-overflow: ellipsis; border-radius: 0;
+  color: var(--ink); font: 400 13px var(--font-body);
+}
+.daily-remark button:empty:is(:hover,:focus-visible)::before { content: "＋ 备注"; color: var(--accent); }
+#schedule-grid tr.guided :is(.daily-remark,.daily-overtime:not(.has-overtime)) { background: var(--work-bg); }
 .day-inner { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .dnum { color: var(--ink); font: 700 13px var(--font-num); }
 .dow { font-size: 11px; font-weight: 400; }
 .dflag { width: 12px; border-radius: 3px; color: var(--card); background: var(--red); font: bold 11px/14px var(--font-num); }
 #schedule-grid .row-bad .day-head { background: var(--red-bg); box-shadow: inset 3px 0 var(--red); }
 .row-bad :is(.dnum,.dow) { color: var(--red); }
-.cell { cursor: crosshair; height: var(--row-h); border-right: 1px solid var(--line); }
+.cell { cursor: cell; height: var(--row-h); border-right: 1px solid var(--line); }
 .slot-odd { border-right-color: var(--line-strong); }
 .cell.v { background: var(--work-bg); color: var(--work-ink); border-right-color: #1176652b; }
-.cell.x { background: var(--extra-bg); color: var(--extra-ink); border-right-color: #5667dc38; }
+.cell.x { background: #e0e4ff; color: #0000cc; border-right-color: #5667dc38; }
 .bars :is(.v+.v,.x+.x) { color: transparent; }
 .bars .cell:is(.v,.x) { border-right: 0; background-clip: content-box; }
 .bars #schedule-grid .cell { padding-block: 3px; }
 #schedule-grid th.guided, #schedule-grid tr.guided .day-head, #schedule-grid tr.guided .daily-total { background: var(--work-bg); color: var(--work-ink); }
 .cell.guided:not(.v,.x), .guided .cell:not(.v,.x) { background-color: var(--paper); }
-.cell.in-stroke { box-shadow: inset 0 2px var(--accent), inset 0 -2px var(--accent); }
 .cell:focus, .cell:hover { outline: 2px solid var(--focus); outline-offset: -2px; }
 .cell.window-cell { animation: window-flash .36s ease-out; box-shadow: inset 0 2px #cd8935, inset 0 -2px #cd8935; }
 #schedule-grid .row-focus .day-head { background: var(--gold-bg); }
+#schedule-grid .inactive td { height: var(--row-h); background: var(--paper); color: var(--muted); font: 12px var(--font-body); }
+#schedule-grid .inactive-slot { background: repeating-linear-gradient(135deg, var(--paper) 0 4px, var(--line) 4px 5px); }
+#schedule-grid .day-inner { width: 100%; height: var(--row-h); padding: 0; border: 0; font-size: inherit; }
+
+#schedule-grid thead th.marked {
+  color: var(--work-ink); background: var(--work-bg); border-bottom-color: var(--accent);
+}
+#schedule-grid .half-head.marked { box-shadow: inset 0 -2px var(--accent); }
+#schedule-grid .day-head.marked { background: var(--work-bg); box-shadow: inset -3px 0 var(--accent); }
+#schedule-grid .row-bad .day-head.marked { box-shadow: inset 3px 0 var(--red), inset -3px 0 var(--accent); }
+/* Spreadsheet selection. Keep the underlying V and X legible. */
+#schedule-grid :is(.hour-head,.half-head,.corner,.day-inner) { cursor: pointer; }
+#schedule-grid :is(.hour-head,.half-head,.corner):hover { background: var(--work-bg); }
+#schedule-grid .cell[data-selected] {
+  position: relative; outline: none;
+  background-image: linear-gradient(#0d987924,#0d987924);
+  box-shadow: inset var(--sl,0px) 0 var(--accent), inset var(--sr,0px) 0 var(--accent),
+    inset 0 var(--st,0px) var(--accent), inset 0 var(--sb,0px) var(--accent);
+}
+.cell[data-selected*="l"] { --sl: 2px; }
+.cell[data-selected*="r"] { --sr: -2px; }
+.cell[data-selected*="t"] { --st: 2px; }
+.cell[data-selected*="b"] { --sb: -2px; }
+#schedule-grid.filling .cell[data-selected] { background-image: linear-gradient(#0d987941,#0d987941); }
+#fill-handle {
+  position: absolute; z-index: 1; bottom: -3px; right: -3px; width: 10px; height: 10px;
+  border: 1px solid var(--card); background: var(--accent); cursor: crosshair;
+}
+#selection-info { font-variant-numeric: tabular-nums; color: var(--accent); overflow: hidden; text-overflow: ellipsis; }
+.grid-menu {
+  position: fixed; z-index: 20; width: 226px; padding: 6px; border-radius: 9px; border: 1px solid var(--line-strong);
+  background: var(--card); color: var(--ink); box-shadow: 0 8px 26px #0b273d26, 0 2px 6px #0b273d12;
+  max-height: calc(100dvh - 12px); overflow-y: auto; font: 13px var(--font-body);
+}
+#grid-submenu { z-index: 21; width: 204px; }
+.grid-menu .menu-summary { color: var(--muted); font-size: 12px; padding: 5px 10px 8px; font-weight: 600; }
+.grid-menu button, .grid-menu label { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 10px; }
+.grid-menu label { justify-content: start; gap: 5px; cursor: pointer; }
+.grid-menu input { accent-color: var(--accent); margin: 0; }
+.grid-menu kbd { font: 12px var(--font-body); color: var(--muted); }
+.grid-menu [data-panel] kbd { font-size: 20px; }
+.grid-menu hr { margin: 5px 3px; border: 0; border-top: 1px solid var(--line); }
+.menu-pair { display: flex; gap: 6px; margin: 0 4px 4px; }
+.menu-pair button { justify-content: center; font-weight: 600; }
+.menu-pair .brush-v { background: var(--work-bg); color: var(--work-ink); }
+.menu-pair .brush-x { background: var(--extra-bg); color: var(--extra-ink); }
+.menu-pair button:hover { border-color: currentColor; }
+#note-options { max-height: 45vh; overflow: auto; }
+#note-options button { display: block; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+#note-text { display: block; width: 100%; resize: vertical; margin-top: 9px; }
+
+/* Animated dashed border follows the clipboard source, independently of the destination. */
+.grid-scroll { position: relative; }
+#clipboard-outline {
+  pointer-events: none; position: absolute; z-index: 0;
+  color: var(--accent);
+  --horizontal: linear-gradient(90deg,currentColor 60%,var(--card) 60%);
+  --vertical: linear-gradient(currentColor 60%,var(--card) 60%);
+  background: var(--horizontal) 0 0 / 10px 3px repeat-x,
+    var(--vertical) 100% 0 / 3px 10px repeat-y,
+    var(--horizontal) 0 100% / 10px 3px repeat-x,
+    var(--vertical) 0 0 / 3px 10px repeat-y;
+  animation: march .85s linear infinite;
+}
+#clipboard-info {
+  color: var(--accent); max-width: 32vw; overflow: hidden; text-overflow: ellipsis; font-weight: 600;
+}
+#clipboard-info[data-mode="cut"] { color: var(--gold); }
+#clipboard-outline[data-mode="cut"] { color: #c3580c; }
+.night #clipboard-outline[data-mode="cut"] { color: #ffb454; }
+@keyframes march {
+  to { background-position: 10px 0, 100% 10px, -10px 100%, 0 -10px; }
+}
+
+.daily-remark .remark-editor {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0;
+  border: 2px solid var(--accent); outline: 0; border-radius: 0;
+  padding: 0 8px; color: var(--ink); font: 400 13px var(--font-body);
+  user-select: text;
+}
+.daily-remark button { cursor: text; }

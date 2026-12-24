@@ -1,7 +1,7 @@
 /* Crew add/edit/delete modal flow. */
 import { $, $$, showToast } from '../core/dom.js';
 import { state, crew } from '../core/store.js';
-import { daysInMonth } from '../core/date.js';
+import { daysInMonth, slotLabel } from '../core/date.js';
 import { suggestSheet, validateCrew } from '../domain/roster.js';
 import { commitEdit } from '../analysis.js';
 
@@ -54,6 +54,20 @@ export function openCrewModal(mode) {
     $('#f-watch').value = c.watchkeeper ? '1' : '0';
     $('#crew-delete').disabled = state.data.crew.length <= 1;
   }
+  const person = isAdd ? null : crew();
+  for (const key of ['startSlot', 'endSlot']) {
+    const select = $('#f-' + key);
+    const first = key === 'startSlot' ? 0 : 1;
+    select.replaceChildren(...Array.from({length: 48}, (_, i) => new Option(slotLabel(i+first), i+first)));
+    select.value = person?.[key] ?? (first ? 48 : 0);
+  }
+  $('#f-crewId').value = person?.crewId || '';
+  const dim = daysInMonth();
+  for (const key of ['startDay', 'endDay']) {
+    const select = $('#f-' + key);
+    select.replaceChildren(...Array.from({ length: dim }, (_, i) => new Option((i+1) + ' 日', i+1)));
+    select.value = person?.[key] ?? (key === 'startDay' ? 1 : dim);
+  }
   const dlg = $('#crew-dialog');
   if (!dlg.open) dlg.showModal();
   window.setTimeout(() => { const f = $('#f-name'); if (f) f.focus(); }, 40);
@@ -63,6 +77,11 @@ function readCrewForm() {
     rank: $('#f-rank').value.trim(),
     name: $('#f-name').value.trim(),
     sheet: $('#f-sheet').value.trim(),
+    crewId: $('#f-crewId').value.trim(),
+    startSlot: Number($('#f-startSlot').value),
+    endSlot: Number($('#f-endSlot').value),
+    startDay: Number($('#f-startDay').value),
+    endDay: Number($('#f-endDay').value),
     watchkeeper: $('#f-watch').value === '1'
   };
 }
@@ -74,9 +93,9 @@ export function submitCrewForm(e) {
   const dim = daysInMonth();
   if (state.modalMode === 'add') {
     const c = {
-      sheet: v.sheet, rank: v.rank, name: v.name, watchkeeper: v.watchkeeper,
+      ...v,
       marks: Array.from({ length: dim }, () => '0'.repeat(48)),
-      remarks: {}
+      remarks: {}, events: []
     };
     state.data.crew.push(c);
     state.selected = state.data.crew.length - 1;
@@ -85,10 +104,7 @@ export function submitCrewForm(e) {
     const idx = state.editingIndex;
     const c = state.data.crew[idx];
     if (!c) return;
-    c.sheet = v.sheet;
-    c.rank = v.rank;
-    c.name = v.name;
-    c.watchkeeper = v.watchkeeper;
+    Object.assign(c, v);
     while (c.marks.length < dim) c.marks.push('0'.repeat(48));
     c.marks = c.marks.slice(0, dim);
     c.remarks = c.remarks || {};
@@ -105,7 +121,7 @@ export function deleteCrew(index) {
   }
   const c = state.data.crew[index];
   if (!c) return;
-  const ok = window.confirm(`删除人员「${c.name}」（工作表：${c.sheet}）？\n\n该人员的 V/X 与备注将一并删除，无法撤销。`);
+  const ok = window.confirm(`删除人员「${c.name}」（工作表：${c.sheet}）？\n\n该人员的 工时、备注与事件将一并删除，无法撤销。`);
   if (!ok) return;
   state.data.crew.splice(index, 1);
   if (state.selected >= state.data.crew.length) state.selected = state.data.crew.length - 1;

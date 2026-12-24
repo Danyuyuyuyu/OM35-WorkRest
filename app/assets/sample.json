@@ -12,6 +12,8 @@
       "rank": "MASTER",
       "name": "WANG XIQIN",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX00XXXXXXXX00000000000000",
         "0000000000000000VVVVVVVV0000000000VVVVVVVV000000",
@@ -82,6 +84,8 @@
       "rank": "C/O",
       "name": "REN XIAOLONG",
       "watchkeeper": true,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "00000000XXXXXXXX0000000000000000XXXXXXXX00000000",
         "00000000VVVVVVVV0000000000000000VVVVVVVVXX000000",
@@ -152,6 +156,8 @@
       "rank": "2/O",
       "name": "CHEN QIANG",
       "watchkeeper": true,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "XXXXXXXX0000000000000000XXXXXXXX0000000000000000",
         "VVVVVVVV0000000000000000VVVVVVVV0000000XXX000000",
@@ -222,6 +228,8 @@
       "rank": "3/O",
       "name": "HUANG SHAOPENG",
       "watchkeeper": true,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX0000000000000000XXXXXXXX",
         "0000000000000000VVVVVVVV000000000000000XVVVVVVVV",
@@ -292,6 +300,8 @@
       "rank": "J/O",
       "name": "DENG ZHIGUO",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX00XXXXXXXX00000000000000",
         "0000000000000000VVVVVVVV00VVVVVVVV00000XXX000000",
@@ -362,6 +372,8 @@
       "rank": "BSN",
       "name": "WANG LEI",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX00XXXXXXXX00000000000000",
         "0000000000000000VVVVVVVV0000000000VVVVVVVV000000",
@@ -432,6 +444,8 @@
       "rank": "AB",
       "name": "HE XIAOHONG",
       "watchkeeper": true,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "00000000XXXXXXXX0000000000000000XXXXXXXX00000000",
         "00000000VVVVVVVV0000000000000000VVVVVVVVXX000000",
@@ -502,6 +516,8 @@
       "rank": "AB",
       "name": "XING YONGCHANG",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 17,
       "marks": [
         "XXXXXXXX0000000000000000XXXXXXXX0000000000000000",
         "VVVVVVVV0000000000000000VVVVVVVV0000000XXX000000",
@@ -559,6 +575,8 @@
       "rank": "AB",
       "name": "DING HENGSHUN",
       "watchkeeper": false,
+      "startDay": 17,
+      "endDay": 30,
       "marks": [
         "000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000",
@@ -613,6 +631,8 @@
       "rank": "AB",
       "name": "QI WENXIN",
       "watchkeeper": true,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX0000000000000000XXXXXXXX",
         "0000000000000000VVVVVVVV000000000000000XVVVVVVVV",
@@ -683,6 +703,8 @@
       "rank": "OS",
       "name": "ZHANG TIANHAO",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "0000000000000000XXXXXXXX00XXXXXXXX00000000000000",
         "0000000000000000VVVVVVVV000000000000000XVVVVVVVV",
@@ -753,6 +775,8 @@
       "rank": "D/C",
       "name": "ZHANG QIXUAN",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 17,
       "marks": [
         "0000000000000000XXXXXXXX00XXXXXXXX00000000000000",
         "0000000000000000VVVVVVVV000000000000000XXX000000",
@@ -810,6 +834,8 @@
       "rank": "D/C",
       "name": "DUAN YU",
       "watchkeeper": false,
+      "startDay": 17,
+      "endDay": 30,
       "marks": [
         "000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000",
@@ -864,6 +890,8 @@
       "rank": "C/COOK",
       "name": "DONG KEKE",
       "watchkeeper": false,
+      "startDay": 1,
+      "endDay": 30,
       "marks": [
         "000000000000XXXX0000XXXX0000XXXXXXXX000000000000",
         "000000000000VVVV0000VVVV0000VVVVVVVV000000000000",

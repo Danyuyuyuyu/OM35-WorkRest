@@ -1,5 +1,14 @@
 import { state } from './store.js';
 
+export function slotLabel(slot) {
+  return String(Math.floor(slot / 2)).padStart(2,'0') + (slot % 2 ? ':30' : ':00');
+}
+
+export function inService(c, day, slot) {
+  return day >= c.startDay && day <= c.endDay &&
+    (day !== c.startDay || slot >= c.startSlot) && (day !== c.endDay || slot < c.endSlot);
+}
+
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 export function daysInMonth(year, month) {

@@ -3,7 +3,7 @@
 import { $, prefersReducedMotion } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { syncHeaderInputs } from './header.js';
-import { renderRoster, renderToolbar } from './roster.js';
+import { renderRoster, renderHistory } from './roster.js';
 import { renderCrewMeta } from './crew.js';
 import { renderGrid, applyRowHighlights, revealWindow, setGridTabStop } from './grid.js';
 import { renderReasons, focusFirstReason } from './reasons.js';
@@ -13,8 +13,9 @@ function refreshWorkspace(includeGrid) {
   renderRoster();
   renderCrewMeta();
   if (includeGrid) {
-    renderToolbar();
+    renderHistory();
     renderGrid();
+    $('#schedule-grid').dispatchEvent(new Event('gridrefresh'));
   } else {
     applyRowHighlights();
   }

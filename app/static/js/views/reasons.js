@@ -19,6 +19,8 @@ function timeline(v, index) {
   const { first, stop, valid } = windowRange(v.day, v.window?.start, v.window?.end);
   if (!valid) return '';
   const marks = state.data.crew[index].marks;
+  const origin = Date.UTC(state.data.year, state.data.month - 1, 1);
+  const localLabel = n => new Date(origin + n * 1800000).toISOString().slice(5,16).replace('T',' ');
   let segments = '';
   for (let i = first; i < stop;) {
     const row = marks[Math.floor(i / 48)] || '';
@@ -28,7 +30,7 @@ function timeline(v, index) {
     segments += `<i class="${ch === 'V' ? 'v' : ch === 'X' ? 'x' : ''}${i % 48 === 0 ? ' midnight' : ''}" style="flex:${next - i}"></i>`;
     i = next;
   }
-  return `<div class="timeline" title="青绿为工作，蓝紫为加班，灰色为休息，竖线为午夜"><span>${esc(v.window.start.slice(5).replace('T', ' '))}</span><div>${segments}</div><span>${esc(v.window.end.slice(5).replace('T', ' '))}</span></div>`;
+  return `<div class="timeline" title="青绿为工作，蓝色为加班，灰色为休息，竖线为午夜"><span>${localLabel(first)}</span><div>${segments}</div><span>${localLabel(stop)}</span></div>`;
 }
 
 function violationCard(v, index) {

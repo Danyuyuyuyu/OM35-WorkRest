@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
 import sys
 import threading
 import time
@@ -23,9 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.checker import ValidationError, check_all, load_sample, normalize_state  # noqa: E402
+from app.records import EVENT_TYPES, ValidationError, load_sample, normalize_state  # noqa: E402
+from app.checker import check_all, neighbor_periods  # noqa: E402
 from app.drafts import Conflict, DEFAULT_PATH, draft_request  # noqa: E402
-from app.constants import LIMITS, RANKS, RULES  # noqa: E402
+from app.constants import LIMITS, RANKS, RULES, RULE_PROFILE  # noqa: E402
 from app.page1 import default_page1  # noqa: E402
 from app.workbook import WorkbookError, build_workbook, export_filename  # noqa: E402
 
@@ -60,6 +62,9 @@ JS_MODULES = (
     "features/display.js",
     "features/export.js",
     "features/grid-input.js",
+    "features/grid-menu.js",
+    "features/grid-actions.js",
+    "domain/range.js",
     "features/page1.js",
     "features/remarks.js",
     "views/crew.js",
@@ -96,15 +101,17 @@ def build_bootstrap() -> dict:
         "sample": sample,
         "ranks": RANKS,
         "rules": RULES,
+        "ruleProfile": RULE_PROFILE,
+        "eventTypes": {k: labels[0] for k, labels in EVENT_TYPES.items()},
         "limits": LIMITS,
         "page1": default_page1(),
-        "version": "2.3.0",
+        "version": "2.6.1",
         "today": {"year": datetime.now().year, "month": datetime.now().month},
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OM35Checker/2.3"
+    server_version = "OM35Checker/2.6"
     protocol_version = "HTTP/1.1"
 
     # -- helpers ---------------------------------------------------------
@@ -124,6 +131,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             for key, value in (extra_headers or {}).items():
@@ -138,20 +147,47 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, data, "application/json; charset=utf-8")
 
-    def _read_json(self) -> dict:
-        raw_len = self.headers.get("Content-Length")
+    def _reject_post(self, status: int, message: str) -> None:
+        """Reject before consuming the body. Never reuse this connection."""
+        self.close_connection = True
+        self._send_json(status, {"ok": False, "error": message})
+        # Let an uploading client receive the response before TCP teardown.
+        # Bound both time and bytes even if the declared length is untrusted.
         try:
-            length = int(raw_len or "0")
-        except ValueError:
-            raise ValidationError("请求数据长度不正确") from None
-        if length <= 0:
-            raise ValidationError("请求内容为空")
-        if length > MAX_BODY:
-            raise ValidationError("请求数据过大，无法处理")
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 1
+            remaining = 2 * MAX_BODY
+            while remaining > 0 and (timeout := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass  # Client already disconnected or the drain deadline elapsed.
+
+    def _read_json(self) -> dict | None:
+        lengths = self.headers.get_all("Content-Length", ["0"])
+        raw = lengths[0].strip()
+        if ("Transfer-Encoding" in self.headers or len(lengths) != 1
+                or not raw.isascii() or not raw.isdigit()):
+            self._reject_post(400, "请求数据长度不正确")
+            return None
+        digits = raw.lstrip("0")
+        if not digits:
+            self._reject_post(400, "请求内容为空")
+            return None
+        if len(digits) > len(str(MAX_BODY)) or int(digits) > MAX_BODY:
+            self._reject_post(400, "请求数据过大，无法处理")
+            return None
+        length = int(digits)
         body = self.rfile.read(length)
+        if len(body) != length:
+            self._reject_post(400, "请求数据长度不正确")
+            return None
         try:
             data = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             raise ValidationError("请求数据不是有效的 JSON") from None
         if not isinstance(data, dict):
             raise ValidationError("请求数据格式不正确")
@@ -163,31 +199,45 @@ class Handler(BaseHTTPRequestHandler):
             BOOTSTRAP = build_bootstrap()
         self._send_json(200, BOOTSTRAP)
 
-    def _api_draft(self) -> None:
+    def _allow_local(self, header: str | None) -> bool:
         host = self.headers.get("Host")
         port = self.server.server_port
         if (host not in (f"127.0.0.1:{port}", f"localhost:{port}")
-                or self.headers.get("Origin", f"http://{host}") != f"http://{host}"
+                or self.headers.get_all("Host") != [host]
+                or self.headers.get_all("Origin", []) not in ([], [f"http://{host}"])
+                or len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"
-                or self.headers.get("X-OM35-Draft") != "1"):
-            self.close_connection = True
-            self._send_json(403, {"error": "仅允许本机程序访问草稿"})
-            return
+                or (header and self.headers.get_all(header) != ["1"])):
+            self._reject_post(403, "仅允许本机程序执行此操作")
+            return False
+        return True
+
+    def _api_draft(self, raw: dict) -> None:
         try:
-            result = draft_request(DRAFT_PATH, self._read_json())
+            result = draft_request(DRAFT_PATH, raw)
         except ValidationError as exc:
             self._send_json(400, {"error": str(exc)})
         except Conflict as exc:
             self._send_json(409, {"error": str(exc)})
         except Exception:
+            _log("draft failed: " + traceback.format_exc())
             self._send_json(500, {"error": "本地草稿读写失败，请检查磁盘空间和账户权限。"})
         else:
             self._send_json(200, {"draft": result})
 
-    def _api_analyze(self) -> None:
+    def _api_analyze(self, raw: dict) -> None:
         try:
-            raw = self._read_json()
-            result = check_all(raw)
+            adjacent = []
+            # Only the normal application may opt in to reading saved data.
+            # Demo and stateless callers never read anything from SQLite.
+            if self.headers.get("X-OM35-Draft") is not None:
+                current = normalize_state(raw)
+                for period in neighbor_periods(current["year"], current["month"]):
+                    if 200001 <= period <= 210012:
+                        record = draft_request(DRAFT_PATH, {"action": "read", "period": period})
+                        if record:
+                            adjacent.append(record["data"])
+            result = check_all(raw, adjacent=adjacent)
         except ValidationError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
@@ -197,9 +247,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, {"ok": True, "analysis": result})
 
-    def _api_export(self) -> None:
+    def _api_export(self, raw: dict) -> None:
         try:
-            raw = self._read_json()
             state = normalize_state(raw)
             filename = export_filename(state)
             data = build_workbook(state)
@@ -263,21 +312,27 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
-        if path == "/api/draft":
-            self._api_draft()
+        routes = {
+            "/api/draft": (self._api_draft, "X-OM35-Draft"),
+            "/api/analyze": (self._api_analyze, "X-OM35-Draft" if "X-OM35-Draft" in self.headers else None),
+            "/api/export": (self._api_export, None),
+            "/api/shutdown": (self._api_shutdown, "X-OM35-Stop"),
+        }
+        if path not in routes:
+            self._reject_post(404, "接口不存在")
             return
-        if path == "/api/analyze":
-            self._api_analyze()
+        handler, header = routes[path]
+        if not self._allow_local(header):
             return
-        if path == "/api/export":
-            self._api_export()
+        try:
+            raw = self._read_json()
+        except ValidationError as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
             return
-        if path == "/api/shutdown":
-            self._api_shutdown()
-            return
-        self._send_json(404, {"ok": False, "error": "接口不存在"})
+        if raw is not None:
+            handler(raw)
 
-    def _api_shutdown(self) -> None:
+    def _api_shutdown(self, _raw: dict) -> None:
         """Stop the local server (used by the "Stop" launcher shortcut)."""
         self._send_json(200, {"ok": True})
         threading.Thread(target=self.server.shutdown, daemon=True).start()

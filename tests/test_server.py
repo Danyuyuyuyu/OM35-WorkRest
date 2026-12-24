@@ -3,8 +3,10 @@ import copy
 import http.client
 import io
 import json
+import sqlite3
 import tempfile
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 import unittest
@@ -89,6 +91,39 @@ class ServerApiTests(unittest.TestCase):
             self.post("/api/draft", dict(action="read"))
         self.assertEqual(err.exception.code, 403)
 
+    def test_uninitialized_draft_db_is_empty_until_first_save(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp) / "db"):
+            path = server.DRAFT_PATH
+            path.touch()
+            self.assertIsNone(self.draft({"action": "read"}))
+            self.assertEqual(path.stat().st_size, 0)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE unrelated (id INTEGER)")
+            before = path.read_bytes()
+            self.assertIsNone(self.draft({"action": "read", "period": 202611}))
+            state = load_sample()
+            request = urllib.request.Request(
+                self.base + "/api/analyze", data=json.dumps(state).encode(),
+                headers={"Content-Type": "application/json; charset=utf-8",
+                         "Origin": self.base, "X-OM35-Draft": "1"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                self.assertTrue(json.load(response)["ok"])
+            self.assertEqual(path.read_bytes(), before)
+            self.draft(dict(action="save", revision=0, selected=0, data=state))
+            self.assertEqual(self.draft({"action": "read"})["data"], state)
+
+    def test_corrupt_draft_db_returns_generic_error_and_logs_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp) / "db"), \
+                patch.object(server, "LOG_PATH", Path(tmp) / "app.log"):
+            server.DRAFT_PATH.write_bytes(b"not a database" * 20)
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                self.draft({"action": "read"})
+            self.assertEqual(err.exception.code, 500)
+            self.assertNotIn("sqlite", json.load(err.exception)["error"].lower())
+            log = server.LOG_PATH.read_text(encoding="utf-8")
+            self.assertIn("draft failed: Traceback", log)
+            self.assertIn("sqlite3.DatabaseError", log)
+
     def get(self, path):
         return urllib.request.urlopen(self.base + path, timeout=5)
 
@@ -113,8 +148,8 @@ class ServerApiTests(unittest.TestCase):
             payload = json.loads(response.read())
             server_header = response.headers.get("Server", "")
         self.assertEqual(payload, {"ok": True, "service": "om35-workrest"})
-        self.assertEqual(server.Handler.server_version, "OM35Checker/2.3")
-        self.assertTrue(server_header.startswith("OM35Checker/2.3"))
+        self.assertEqual(server.Handler.server_version, "OM35Checker/2.6")
+        self.assertTrue(server_header.startswith("OM35Checker/2.6"))
 
     def test_static_assets(self):
         with self.get("/") as response:
@@ -122,7 +157,7 @@ class ServerApiTests(unittest.TestCase):
             self.assertEqual(response.headers.get_content_type(), "text/html")
         self.assertIn("OM 35", html)
         self.assertIn("schedule-grid", html)
-        self.assertIn("空白 = 休息", html)
+        self.assertIn("空白为休息", html)
         self.assertIn('<script type="module" src="/js/app.js"></script>', html)
         self.assertNotIn('<script src="/app.js">', html)
         with self.get("/style.css") as response:
@@ -187,7 +222,7 @@ class ServerApiTests(unittest.TestCase):
     def test_bootstrap_returns_sample_and_catalog(self):
         with self.get("/api/bootstrap") as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["version"], "2.3.0")
+        self.assertEqual(payload["version"], "2.6.1")
         self.assertEqual(
             payload["limits"],
             {
@@ -203,9 +238,33 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(len(payload["sample"]["crew"]), 14)
         self.assertEqual(payload["sample"]["crew"][0]["sheet"], "MASTER")
         self.assertEqual(len(payload["ranks"]), 22)
-        self.assertEqual(set(payload["rules"]), {"R1", "R2", "R4", "R5"})
+        self.assertIn("MLC-003", payload["ruleProfile"]["basis"])
+        self.assertNotIn("短休", payload["rules"]["R5"]["description"])
+        self.assertEqual(set(payload["rules"]), {"R1", "R2", "R3", "R4", "R5"})
         self.assertIn("10h", payload["rules"]["R1"]["short"])
         self.assertIn("14h", payload["rules"]["R5"]["short"])
+
+    def test_opt_in_cross_month_and_demo_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DRAFT_PATH", Path(tmp)/"drafts.sqlite3"):
+            current = load_sample()
+            current["crew"] = [current["crew"][0]]
+            current["crew"][0]["marks"] = ["0"*48]*29 + ["0"*28 + "V"*20]
+            other = copy.deepcopy(current)
+            other["month"] = 12
+            other["crew"][0].update(endDay=31,marks=["V"*20+"0"*28])
+            self.draft(dict(action="save",data=other,selected=0,revision=0))
+            with self.post("/api/analyze",current) as response:
+                self.assertTrue(json.load(response)["analysis"]["ok"])
+            req = urllib.request.Request(self.base+"/api/analyze",data=json.dumps(current).encode(),
+                    headers={"X-OM35-Draft":"1","Content-Type":"application/json","Origin":self.base})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                result = json.load(response)["analysis"]["crew"][0]
+                self.assertTrue(result["coverage"]["next"])
+                self.assertEqual(result["stats"]["maxRestGap"],20)
+            req.add_header("Origin","http://other.invalid")
+            with self.assertRaises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(req,timeout=5)
+            self.assertEqual(exc.exception.code,403)
 
     def test_analyze_sample(self):
         state = load_sample()
@@ -214,11 +273,11 @@ class ServerApiTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         analysis = payload["analysis"]
         self.assertFalse(analysis["ok"])
-        self.assertEqual(analysis["totalViolations"], 1)
-        self.assertEqual(analysis["crewsWithViolations"], 1)
+        self.assertEqual(analysis["totalViolations"], 10)
+        self.assertEqual(analysis["crewsWithViolations"], 7)
         self.assertEqual(len(analysis["crew"]), 14)
         self.assertEqual(analysis["daysInMonth"], 30)
-        expected_rules = {"R1", "R2", "R4", "R5"}
+        expected_rules = {"R1", "R2", "R3", "R4", "R5"}
         for crew in analysis["crew"]:
             self.assertEqual(
                 set(crew["stats"]),
@@ -237,9 +296,9 @@ class ServerApiTests(unittest.TestCase):
                 self.assertEqual(set(rules), anchored[day])
         jo = next(crew for crew in analysis["crew"] if crew["sheet"] == "JO")
         self.assertEqual((jo["name"], jo["rank"], jo["ok"]), ("DENG ZHIGUO", "J/O", False))
-        self.assertEqual(jo["rowRules"], {"4": ["R4"]})
-        self.assertEqual(len(jo["violations"]), 1)
-        violation = jo["violations"][0]
+        self.assertEqual(jo["rowRules"], {"2": ["R3"], "4": ["R4"]})
+        self.assertEqual(len(jo["violations"]), 2)
+        violation = jo["violations"][1]
         self.assertEqual(
             (violation["rule"], violation["kind"], violation["day"], violation["actual"],
              violation["limit"], violation["window"]["start"], violation["window"]["end"]),
@@ -259,6 +318,7 @@ class ServerApiTests(unittest.TestCase):
     def test_analyze_clean_state(self):
         state = load_sample()
         for person in state["crew"]:
+            person.update(startDay=1, endDay=30)
             person["marks"] = ["0" * 48 for _ in range(31)]
             person["remarks"] = {}
         with self.post("/api/analyze", state) as response:
@@ -276,7 +336,7 @@ class ServerApiTests(unittest.TestCase):
                 {
                     "minRest24": 24.0,
                     "minRest7d": 168.0,
-                    "minLongestRest24": 720.0,
+                    "minLongestRest24": None,
                     "maxRestGap": None,
                     "totals": {"work": 0.0, "overtime": 0.0, "rest": 720.0},
                 },
@@ -340,6 +400,72 @@ class ServerApiTests(unittest.TestCase):
         code, body = self.post_error("/api/analyze", None, raw=b"{not-json")
         self.assertEqual(code, 400)
         self.assertIn("JSON", body["error"])
+
+    def test_analyze_and_export_reject_nonlocal_or_non_json_before_parsing(self):
+        valid = {"Content-Type": "application/json", "Origin": self.base}
+        sample = json.dumps(load_sample()).encode()
+        for path in ("/api/analyze", "/api/export"):
+            for headers in (
+                {"Origin": "https://other.invalid", "Content-Type": "text/plain"},
+                dict(valid, Origin="https://other.invalid"), dict(valid, Origin="null"),
+                dict(valid, Host="other.invalid", Origin="http://other.invalid"),
+                {**valid, "Content-Type": "text/plain"}, {"Origin": self.base},
+            ):
+                with self.subTest(path=path, headers=headers), closing(
+                    http.client.HTTPConnection(server.HOST, self.port, timeout=5)
+                ) as conn:
+                    body = sample if headers.get("Content-Type") == "text/plain" else b"invalid JSON"
+                    conn.request("POST", path, body, headers)
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 403)
+                        self.assertEqual(response.getheader("Connection"), "close")
+                        response.read()
+
+    def test_rejected_post_with_unread_body_closes_connection(self):
+        for path, headers, status in (
+            ("/api/nope", {}, 404),
+            ("/api/analyze", {"X-OM35-Draft": "0"}, 403),
+            ("/api/analyze", {"Content-Length": "invalid"}, 400),
+            ("/api/export", {"Content-Length": "0"}, 400),
+            ("/api/export", {"Transfer-Encoding": "chunked"}, 400),
+        ):
+            with self.subTest(path=path, headers=headers), closing(
+                http.client.HTTPConnection(server.HOST, self.port, timeout=5)
+            ) as conn:
+                conn.request("POST", path, b"{}", {"Content-Type": "application/json", **headers})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, status)
+                    self.assertEqual(response.getheader("Connection"), "close")
+                    self.assertIn("error", json.load(response))
+
+    def test_oversize_post_closes_and_client_can_reconnect(self):
+        headers = {"Content-Type": "application/json"}
+        body = b" " * (9 * 1024 * 1024)
+        with closing(http.client.HTTPConnection(server.HOST, self.port, timeout=5)) as conn:
+            for path in ("/api/export", "/api/analyze", "/api/draft"):
+                with self.subTest(path=path):
+                    extra = {"X-OM35-Draft": "1"} if path == "/api/draft" else {}
+                    conn.request("POST", path, body, {**headers, **extra})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 400)
+                        self.assertEqual(response.getheader("Connection"), "close")
+                        self.assertIn("过大", json.load(response)["error"])
+                    self.assertIsNone(conn.sock)
+                    conn.request("GET", "/api/health")
+                    with conn.getresponse() as response:
+                        self.assertTrue(json.load(response)["ok"])
+
+    def test_exact_limit_consumed_and_keep_alive_preserved(self):
+        with closing(http.client.HTTPConnection(server.HOST, self.port, timeout=5)) as conn:
+            body = json.dumps(load_sample()).encode().ljust(server.MAX_BODY)
+            conn.request("POST", "/api/analyze", body, {"Content-Type": "application/json"})
+            sock = conn.sock
+            with conn.getresponse() as response:
+                self.assertTrue(json.load(response)["ok"])
+            conn.request("GET", "/api/health")
+            self.assertIs(conn.sock, sock)
+            with conn.getresponse() as response:
+                self.assertTrue(json.load(response)["ok"])
 
     def test_page1_plan_is_carried_but_does_not_change_analysis(self):
         state = load_sample()
@@ -415,6 +541,17 @@ class ServerApiTests(unittest.TestCase):
         self.assertEqual(wb["MASTER"]["B5"].value, " API TEST")
         self.assertEqual(len(wb["PAGE 3"]._images), 1)
 
+    def test_export_ignores_legacy_palette(self):
+        state = load_sample()
+        state.update(xPalette="xls", crew=state["crew"][:1])
+        with self.post("/api/export", state) as response:
+            data = response.read()
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+        rule = wb["MASTER"].conditional_formatting["C8:AX39"][0]
+        self.assertEqual(rule.dxf.font.color.rgb, "FF0000CC")
+        self.assertEqual(wb["MASTER"].sheet_view.view, "pageLayout")
+        wb.close()
+
     def test_export_invalid_state(self):
         state = load_sample()
         state["year"] = 1999
@@ -438,10 +575,18 @@ class ServerApiTests(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
+            url = f"http://{server.HOST}:{port}/api/shutdown"
+            headers = {"Content-Type": "application/json", "X-OM35-Stop": "1"}
+            for invalid in ({"Content-Type": "application/json"}, dict(headers, Origin="null"),
+                            dict(headers, Host="example.invalid"), {**headers, "Content-Type":"text/plain"}):
+                with self.assertRaises(urllib.error.HTTPError) as exc:
+                    urllib.request.urlopen(urllib.request.Request(url, data=b"{}", headers=invalid), timeout=3)
+                self.assertEqual(exc.exception.code, 403)
+                self.assertTrue(thread.is_alive())
             request = urllib.request.Request(
                 f"http://{server.HOST}:{port}/api/shutdown",
                 data=b"{}",
-                headers={"Content-Type": "application/json"},
+                headers=headers,
                 method="POST",
             )
             with urllib.request.urlopen(request, timeout=5) as response:

@@ -24,7 +24,6 @@ export function initDisplay() {
   toggle('night');
   toggle('compact', small);
   toggle('bars');
-
   function fold(collapsed) {
     root.classList.toggle('folded', collapsed);
     $('#btn-focus span').textContent = collapsed ? '船员名单' : '专注录入';
