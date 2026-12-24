@@ -23,6 +23,13 @@ export function prefersReducedMotion() {
   return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
+export function updateValue(el, text) {
+  if (el.textContent === text) return;
+  const animate = el.textContent && el.textContent !== '—' && !prefersReducedMotion();
+  el.textContent = text;
+  if (animate) el.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 170, easing: 'ease-out' });
+}
+
 export function scrollBehavior() { return prefersReducedMotion() ? 'auto' : 'smooth'; }
 
 let toastTimer = null;

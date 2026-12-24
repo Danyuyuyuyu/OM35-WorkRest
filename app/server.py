@@ -9,6 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import shutil
+import tempfile
+import sqlite3
 import sys
 import threading
 import time
@@ -24,6 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app import transfer  # noqa: E402
+from app.checker import CrewCheckCache  # noqa: E402
 from app.constants import MAX_BODY, VERSION  # noqa: E402
 from app.drafts import Conflict, DEFAULT_PATH, draft_request  # noqa: E402
 from app.records import ValidationError  # noqa: E402
@@ -35,6 +40,7 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DRAFT_PATH = DEFAULT_PATH
 LOG_PATH = ROOT / "app.log"
+CHECK_CACHE = CrewCheckCache()
 
 JS_MIME = "application/javascript; charset=utf-8"
 # Explicit allow-list: only these native ES modules are served. Keeping the
@@ -53,11 +59,14 @@ JS_MODULES = (
     "core/dom.js",
     "core/store.js",
     "core/history.js",
+    "core/i18n.js",
     "domain/page1.js",
     "domain/roster.js",
     "features/crew.js",
     "features/dataset.js",
     "features/drafts.js",
+    "features/recovery.js",
+    "features/fleet.js",
     "features/display.js",
     "features/export.js",
     "features/grid-input.js",
@@ -69,6 +78,7 @@ JS_MODULES = (
     "views/crew.js",
     "views/grid.js",
     "views/header.js",
+    "views/inspector.js",
     "views/reasons.js",
     "views/refresh.js",
     "views/roster.js",
@@ -150,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass  # Client already disconnected or the drain deadline elapsed.
 
-    def _read_json(self) -> dict | None:
+    def _body_size(self, limit: int) -> int | None:
         lengths = self.headers.get_all("Content-Length", ["0"])
         raw = lengths[0].strip()
         if ("Transfer-Encoding" in self.headers or len(lengths) != 1
@@ -161,10 +171,15 @@ class Handler(BaseHTTPRequestHandler):
         if not digits:
             self._reject_post(400, "请求内容为空")
             return None
-        if len(digits) > len(str(MAX_BODY)) or int(digits) > MAX_BODY:
+        if len(digits) > len(str(limit)) or int(digits) > limit:
             self._reject_post(400, "请求数据过大，无法处理")
             return None
-        length = int(digits)
+        return int(digits)
+
+    def _read_json(self) -> dict | None:
+        length = self._body_size(MAX_BODY)
+        if length is None:
+            return None
         body = self.rfile.read(length)
         if len(body) != length:
             self._reject_post(400, "请求数据长度不正确")
@@ -183,14 +198,14 @@ class Handler(BaseHTTPRequestHandler):
             BOOTSTRAP = build_bootstrap()
         self._send_json(200, BOOTSTRAP)
 
-    def _allow_local(self, header: str | None) -> bool:
+    def _allow_local(self, header: str | None, content_type="application/json") -> bool:
         host = self.headers.get("Host")
         port = self.server.server_port
         if (host not in (f"127.0.0.1:{port}", f"localhost:{port}")
                 or self.headers.get_all("Host") != [host]
                 or self.headers.get_all("Origin", []) not in ([], [f"http://{host}"])
                 or len(self.headers.get_all("Content-Type", [])) != 1
-                or self.headers.get_content_type() != "application/json"
+                or self.headers.get_content_type() != content_type
                 or (header and self.headers.get_all(header) != ["1"])):
             self._reject_post(403, "仅允许本机程序执行此操作")
             return False
@@ -198,21 +213,76 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_draft(self, raw: dict) -> None:
         try:
+            if "X-OM35-Vessel" in self.headers:
+                raw["vesselId"] = self.headers["X-OM35-Vessel"]
             result = draft_request(DRAFT_PATH, raw)
         except ValidationError as exc:
             self._send_json(400, {"error": str(exc)})
         except Conflict as exc:
             self._send_json(409, {"error": str(exc)})
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", None) in (5, 6) or "locked" in str(exc):
+                self._send_json(503, {"error": "数据库正在使用，请稍后重试。"})
+            else:
+                _log("draft failed: " + traceback.format_exc())
+                self._send_json(500, {"error": "本地草稿读写失败，请检查磁盘空间和账户权限。"})
         except Exception:
             _log("draft failed: " + traceback.format_exc())
             self._send_json(500, {"error": "本地草稿读写失败，请检查磁盘空间和账户权限。"})
         else:
             self._send_json(200, {"draft": result})
 
+    def _api_transfer(self, raw):
+        try:
+            with tempfile.TemporaryFile() as output:
+                transfer.export_file(DRAFT_PATH, output, raw.get("name"))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(output.seek(0, 2)))
+                self.send_header("Content-Disposition", 'attachment; filename="OM35_Backup.om35bak"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                output.seek(0)
+                shutil.copyfileobj(output, self.wfile)
+        except ValidationError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except (ConnectionResetError, BrokenPipeError):
+            return
+        except Exception:
+            _log("backup export failed: " + traceback.format_exc())
+            self._send_json(500, {"error": "无法导出备份，请检查本机数据及磁盘空间。"})
+
+    def _api_import(self):
+        if not self._allow_local("X-OM35-Draft", "application/octet-stream"):
+            return
+        remaining = self._body_size(transfer.MAX_FILE)
+        if remaining is None:
+            return
+        try:
+            with tempfile.TemporaryFile() as source:
+                while remaining:
+                    part = self.rfile.read(min(remaining, 128 * 1024))
+                    if not part:
+                        self._reject_post(400, "请求数据长度不正确")
+                        return
+                    source.write(part)
+                    remaining -= len(part)
+                source.seek(0)
+                result = transfer.import_file(DRAFT_PATH, source, self.headers.get("X-OM35-Mode", "preview"),
+                                              self.headers.get("X-OM35-Token"), self.headers.get("X-OM35-Digest"))
+            self._send_json(200, result)
+        except ValidationError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except Exception:
+            self.close_connection = True
+            _log("backup import failed: " + traceback.format_exc())
+            self._send_json(500, {"error": "无法导入备份，请检查本机数据及磁盘空间。"})
+
     def _api_analyze(self, raw: dict) -> None:
         try:
             path = DRAFT_PATH if "X-OM35-Draft" in self.headers else None
-            result = analyze_month(raw, draft_path=path)
+            result = analyze_month(raw, draft_path=path, vessel=self.headers.get("X-OM35-Vessel"),
+                                   cache=CHECK_CACHE, force=self.headers.get("X-OM35-Check") == "full")
         except ValidationError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
@@ -285,7 +355,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
+        if path == "/api/import":
+            self._api_import()
+            return
         routes = {
+            "/api/transfer": (self._api_transfer, "X-OM35-Draft"),
             "/api/draft": (self._api_draft, "X-OM35-Draft"),
             "/api/analyze": (self._api_analyze, "X-OM35-Draft" if "X-OM35-Draft" in self.headers else None),
             "/api/export": (self._api_export, None),

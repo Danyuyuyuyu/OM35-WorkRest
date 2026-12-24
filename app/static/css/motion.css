@@ -1,15 +1,47 @@
-/* ============================== ANIMATIONS ============================== */
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes window-flash {
-  from { box-shadow: inset 0 0 0 20px #ebb65d99; }
-  to { box-shadow: inset 0 2px #cd8935, inset 0 -2px #cd8935; }
-}
-@keyframes flag-in { from { opacity: .3; transform: scale(.8); } }
 @keyframes dialog-in { from { opacity: 0; transform: scale(.98); } }
 @keyframes shade-in { from { opacity: 0; } }
+@keyframes inspector-in { from { opacity: .35; transform: translateY(6px); } }
+@keyframes window-in { from { opacity: 0; } to { opacity: 1; } }
 dialog.modal[open] { animation: dialog-in .18s ease-out; }
 dialog.modal[open]::backdrop { animation: shade-in .18s ease-out; }
+#more[open] .pop { animation: dialog-in 120ms var(--ease); }
+#more [aria-pressed]::after { transition: background-position 140ms var(--ease), background-color 120ms; }
+.language-switch span { transition: color 140ms; }
+.language-switch::before, .modes::before { transition: transform 190ms var(--ease); }
+#reasons-panel, #reason-detail:not([hidden]) { animation: inspector-in 170ms var(--ease); }
+@media (min-width: 1400px) {
+  #entry-panel { animation: inspector-in 170ms var(--ease); }
+}
+.cell.window-cell::before { animation: window-in 30ms linear var(--sweep) backwards; }
+.cell.rest-focus::before { transition: background-color 155ms ease-out; }
+.switching-bars .cell:is(.v,.x) {
+  transition: padding-block 170ms var(--ease), border-radius 170ms var(--ease), color 100ms ease-out;
+}
+.switching-bars .cell[data-bar]::after { transition: opacity 120ms ease-out; }
+/* Hidden menus stop accepting input immediately, even during the exit fade. */
+.grid-menu { transition: opacity 110ms ease-out, transform 110ms var(--ease); }
+#grid-submenu:not([hidden]) { transition-duration: 120ms; }
+.grid-menu[hidden] { opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, display 80ms allow-discrete; }
+@starting-style {
+  .grid-menu:not([hidden]) { opacity: 0; transform: scale(.975); }
+  #grid-submenu:not([hidden]) { transform: translateX(var(--slide, -4px)); }
+}
+.grid-menu button { transition: background-color 80ms, border-color 80ms, transform 65ms; }
+.grid-menu button:enabled:active { transform: scale(.97); }
+aside { transition: width 190ms var(--ease); }
+.brand { transition: background-color 180ms, box-shadow 180ms; }
+.rail-title, .roster-text { transition: opacity 120ms 65ms, visibility 0s 65ms; }
+.folded :is(.rail-title,.roster-text) { transition: opacity 90ms, visibility 0s 90ms; }
+#btn-collapse svg { transition: transform 180ms var(--ease); }
+.roster-badge, .summary-pill, .who .chip, #entry-review, .review-scroll, #crew-stats,
+.day-head, .dnum, .dow, .dflag {
+  transition: background-color 170ms, color 170ms, box-shadow 170ms, opacity 160ms;
+}
+:is(.roster-badge, .summary-pill, .who .chip, #crew-stats, .review-scroll)[aria-busy=true],
+.stale-flags .row-bad .dflag {
+  opacity: .65;
+  transition-delay: 0s, 0s, 0s, 150ms;
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

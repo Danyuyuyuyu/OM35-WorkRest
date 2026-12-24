@@ -1,6 +1,27 @@
+import { tr, english } from './core/i18n.js';
 /* Rule catalogue and thresholds come from /api/bootstrap. */
 import { $, esc } from './core/dom.js';
 import { state, boot } from './core/store.js';
+
+// Only translate presentation. Thresholds and the finding itself come from Python.
+export function ruleInfo(code) {
+  const original = boot.rules[code];
+  if (!english) return original;
+  const { rest24, rest7d, longRest, gapRest } = boot.limits;
+  switch (code) {
+    case 'R1': return { short: `Rest in 24 h ≥ ${rest24} h`, title: 'Insufficient rest in 24 h',
+      description: `Every rolling 24-hour window must include at least ${rest24} hours of rest. Windows start every half-hour.` };
+    case 'R2': return { short: `Rest in 7 days ≥ ${rest7d} h`, title: 'Insufficient rest in 7 days',
+      description: `Every complete 168-hour window must include at least ${rest7d} hours of rest.` };
+    case 'R3': return { short: `Two rests ≥ ${rest24} h`, title: 'Two longest rests too short',
+      description: `In the 24 hours after work resumes, the two longest rests must total at least ${rest24} hours. Extra rests are allowed. R1 covers insufficient total rest.` };
+    case 'R4': return { short: `One rest ≥ ${longRest} h`, title: `No ${longRest}-hour rest in 24 h`,
+      description: `At least one uninterrupted rest of ${longRest} hours is required in the 24 hours after work resumes. Only time inside the window counts.` };
+    case 'R5': return { short: `Gap ≤ ${gapRest} h`, title: `Rest gap exceeds ${gapRest} h`,
+      description: `The gap between consecutive rest periods must not exceed ${gapRest} hours.` };
+    default: return original;
+  }
+}
 
 export function ruleCodes() {
   const rules = (boot && boot.rules && typeof boot.rules === 'object') ? boot.rules : {};
@@ -8,7 +29,7 @@ export function ruleCodes() {
 }
 export function rulesLabel() {
   const codes = ruleCodes().slice().sort();
-  if (!codes.length) return '内置规则';
+  if (!codes.length) return tr('内置规则', 'Built-in rules');
   const parsed = codes.map((c) => /^([A-Za-z]+)(\d+)$/.exec(c));
   const sequential = parsed.every(Boolean) && parsed.every((m, i) => i === 0 || (m[1] === parsed[0][1] && Number(m[2]) === Number(parsed[0][2]) + i));
   return sequential && codes.length > 1 ? codes[0] + '–' + codes[codes.length - 1] : codes.join('、');
@@ -16,28 +37,36 @@ export function rulesLabel() {
 export function populateRuleFilter() {
   const sel = $('#reasons-rule-filter');
   if (!sel) return;
-  const rules = (boot && boot.rules) || {};
   const codes = ruleCodes();
   sel.innerHTML = '';
   const add = (value, label) => {
     const opt = document.createElement('option');
     opt.value = value; opt.textContent = label; sel.appendChild(opt);
   };
-  add('all', '全部规则');
+  add('all', tr('全部规则', 'All rules'));
   codes.slice().sort().forEach((code) => {
-    const meta = rules[code] || {};
+    const meta = ruleInfo(code) || {};
     add(code, code + (meta.short ? ' · ' + meta.short : (meta.title ? ' · ' + meta.title : '')));
   });
   const valid = state.rulesFilter === 'all' || codes.indexOf(state.rulesFilter) >= 0;
   sel.value = valid ? state.rulesFilter : 'all';
 }
 export function buildRulesHtml() {
-  const rules = (boot && boot.rules) || {};
   const profile = boot.ruleProfile;
   const list = ruleCodes().map(code =>
     `<div class="rulebook-item"><span class="rulebook-letter">${esc(code)}</span>
-    <div class="rulebook-text"><h4>${esc(rules[code].title)}</h4><p>${esc(rules[code].description)}</p></div></div>`
+    <div class="rulebook-text"><h4>${esc(ruleInfo(code).title)}</h4><p>${esc(ruleInfo(code).description)}</p></div></div>`
   ).join('');
+  if (english) return `<p class="rulebook-intro">${esc(profile.basis.replace('利比里亚','Liberia'))} · ${esc(profile.version)}<br>
+    Standard rest limits apply to all crew in this screening. Exceptions are reviewed manually.
+    Each cell is half an hour. V and X count as work. Blank cells count as rest. Right-click a selection or press V for work, X for overtime, B or Delete for rest.</p>
+    <div class="rulebook-list">${list}</div>
+    <div class="rulebook-section"><h4>How to review</h4><ul>
+    <li>Edit each crew member’s service dates and times in half-hour steps. Checks and exports exclude time outside this period. PAGE 1 is a template. Verify the actual hours on the grid.</li>
+    <li>Adjacent drafts are matched by IMO number, or by vessel name if absent. Crew are matched by ID, or by unique name when neither month has an ID. Demo windows ignore drafts.</li>
+    <li>Only complete windows are checked. R3 and R4 start when work resumes after rest or if the record starts with work. The most severe finding per day and rule is shown, except R5 which lists each gap. Cross-month findings show the true start and highlight only this month.</li>
+    <li>Record call-outs, emergencies, compensatory rest, clock changes and agreements under Notes &amp; events. Excel includes events. Alerts appear only on screen. Watch status does not exempt anyone. Verify flag, agreement, emergency and compensatory rest requirements manually.</li>
+    </ul></div>`;
   return `<p class="rulebook-intro">${esc(profile.basis)} · ${esc(profile.version)}<br>${esc(profile.scope)}每格 30 分钟，V 和 X 均计工作。空白计为休息。框选后右键操作，按 V、X 填写工作或加班，按 B 或 Delete 恢复休息。</p>
     <div class="rulebook-list">${list}</div>
     <div class="rulebook-section"><h4>如何复核</h4><ul>
@@ -52,9 +81,9 @@ export function openRules() {
   const body = $('#rules-body');
   if (body) body.innerHTML = buildRulesHtml();
   const title = $('#rules-title');
-  if (title) title.textContent = '规则 ' + rulesLabel() + ' 说明';
-  const btn = $('#btn-rules');
-  if (btn) btn.textContent = '规则 ' + rulesLabel() + ' 说明';
+  if (title) title.textContent = tr('规则 ' + rulesLabel() + ' 说明', 'Rules ' + rulesLabel());
+  const btn = $('#btn-rules span');
+  if (btn) btn.textContent = tr('规则 ' + rulesLabel() + ' 说明', 'Rules ' + rulesLabel());
   const dlg = $('#rules-dialog');
   if (!dlg.open) dlg.showModal();
 }

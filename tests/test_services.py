@@ -17,6 +17,46 @@ class ServiceTests(unittest.TestCase):
         with patch.object(drafts, "read_month", side_effect=AssertionError):
             self.assertEqual(services.analyze_month(self.state), checker.check_all(self.state))
 
+    def test_incremental_checks_match_full_review(self):
+        cache = checker.CrewCheckCache()
+        first, second = self.state["crew"]
+
+        def verify(expected, **options):
+            with patch.object(checker, "analyze_crew", wraps=checker.analyze_crew) as check:
+                result = services.analyze_month(self.state, cache=cache, **options)
+                self.assertEqual([call.args[0]["sheet"] for call in check.call_args_list], expected)
+            self.assertEqual(result, checker.check_all(self.state))
+
+        both = [first["sheet"], second["sheet"]]
+        verify(both)
+        first["remarks"] = {"1": "AT SEA"}
+        verify([])
+        first["marks"][0] = "X" * 48
+        verify(both[:1])
+        first["marks"][0] = "0" * 48
+        second["marks"][0] = "V" * 48
+        verify(both)
+        verify(both, force=True)
+        verify(both, vessel="other")
+
+    def test_cached_checks_reconsider_neighbor_and_identity_changes(self):
+        cache = checker.CrewCheckCache()
+        current = records.normalize_state(self.state)
+        previous = records.normalize_state(dict(self.state, month=10))
+        for month in (current, previous):
+            for c in month["crew"]:
+                c.update(crewId="", startDay=1, startSlot=0, endSlot=48, endDay=31 if month is previous else 30)
+        def verify(count):
+            with patch.object(checker, "analyze_crew", wraps=checker.analyze_crew) as check:
+                result = checker.check_month(current, adjacent=[previous], same_vessel=True, cache=cache)
+                self.assertEqual(check.call_count, count)
+            self.assertEqual(result, checker.check_month(current, adjacent=[previous], same_vessel=True))
+        verify(2)
+        previous["crew"][0]["marks"][-1] = "X" * 48
+        verify(1)
+        current["crew"][0]["name"] = current["crew"][1]["name"]
+        verify(2)
+
     def test_analysis_validates_each_month_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "db"

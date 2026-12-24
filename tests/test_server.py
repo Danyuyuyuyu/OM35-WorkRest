@@ -148,8 +148,8 @@ class ServerApiTests(unittest.TestCase):
             payload = json.loads(response.read())
             server_header = response.headers.get("Server", "")
         self.assertEqual(payload, {"ok": True, "service": "om35-workrest"})
-        self.assertEqual(server.Handler.server_version, "OM35Checker/2.7")
-        self.assertTrue(server_header.startswith("OM35Checker/2.7"))
+        self.assertEqual(server.Handler.server_version, "OM35Checker/2.11")
+        self.assertTrue(server_header.startswith("OM35Checker/2.11"))
 
     def test_static_assets(self):
         with self.get("/") as response:
@@ -222,7 +222,7 @@ class ServerApiTests(unittest.TestCase):
     def test_bootstrap_returns_sample_and_catalog(self):
         with self.get("/api/bootstrap") as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["version"], "2.7.0")
+        self.assertEqual(payload["version"], "2.11.0")
         self.assertEqual(
             payload["limits"],
             {

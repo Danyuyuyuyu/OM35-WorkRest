@@ -1,3 +1,4 @@
+import { tr } from './core/i18n.js';
 /* Analysis lifecycle: edit versioning, debounce, request race guard and
    post-response UI refresh. The Python engine remains the only rule judge. */
 import { state } from './core/store.js';
@@ -5,25 +6,36 @@ import { deepClone, showToast } from './core/dom.js';
 import { analyzeSnapshot } from './core/api.js';
 import { invalidateAnalysis, visibleViolations } from './analysis-state.js';
 import { renderAll, refreshAnalysisUI, selectCrew } from './views/refresh.js';
+import { renderCheckTime } from './views/summary.js';
 
-let analyzeTimer = null;
+let analyzeTimer, progressTimer;
+let forceCheck = false;
 
-export function scheduleAnalyze(delay = 260, full = false) {
+export function scheduleAnalyze(delay = 260, { repaint = false, changed = null, reset = false } = {}) {
   if (!state.data) return;
   window.clearTimeout(analyzeTimer);
-  const entering = !state.analyzing;
-  invalidateAnalysis();
+  const rosterChanged = state.analysis && state.analysis.crew.length !== state.data.crew.length;
+  invalidateAnalysis(reset);
+  forceCheck ||= changed === null;
+  for (const person of changed ?? state.data.crew) state.pendingCrew.add(person);
+  if (!state.analyzing) {
+    progressTimer = window.setTimeout(() => {
+      state.showProgress = true;
+      renderCheckTime();
+    }, 300);
+  }
   state.analyzing = true;
-  if (full) renderAll();
-  else if (entering) refreshAnalysisUI();
+  if (repaint) renderAll({ preserveReview: !reset && !rosterChanged });
+  else refreshAnalysisUI();
   const seq = state.analysisSeq;
-  if (delay !== null) analyzeTimer = window.setTimeout(() => runAnalyze(seq), delay);
+  if (delay === 0) return runAnalyze(seq);
+  analyzeTimer = window.setTimeout(() => runAnalyze(seq), delay);
 }
 
-export async function runAnalyze(seq) {
+async function runAnalyze(seq) {
   const snapshot = deepClone(state.data);
   const versionAtRequest = state.editVersion;
-  const result = await analyzeSnapshot(snapshot);
+  const result = await analyzeSnapshot(snapshot, state.vesselId, forceCheck);
   // Ignore responses that do not belong to the latest edit and request.
   if (seq !== state.analysisSeq || versionAtRequest !== state.editVersion) return;
   if (!result.ok) {
@@ -33,11 +45,14 @@ export async function runAnalyze(seq) {
     state.lastAnalyzeAt = null;
   } else {
     state.analysis = result.analysis;
+    state.checkedCrew = state.data.crew.slice();
     state.analysisError = null;
     state.analysisVersion = versionAtRequest;
     state.lastAnalyzeAt = new Date();
   }
-  state.analyzing = false;
+  window.clearTimeout(progressTimer);
+  state.showProgress = state.analyzing = forceCheck = false;
+  state.pendingCrew.clear();
   const autoPick = state.autoPick;
   state.autoPick = false;
   const firstViolator = result.ok && result.analysis && Array.isArray(result.analysis.crew)
@@ -49,5 +64,6 @@ export async function runAnalyze(seq) {
   } else {
     refreshAnalysisUI();
   }
-  if (!result.ok) showToast('检查失败：' + result.error, 'error', 5600);
+  if (!result.ok) showToast(tr('检查失败：', 'Check failed. ') + result.error, 'error', 5600);
+  return result.ok;
 }

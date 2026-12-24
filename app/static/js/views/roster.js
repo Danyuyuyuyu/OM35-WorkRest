@@ -1,5 +1,6 @@
+import { tr } from '../core/i18n.js';
 /* Roster list and undo toolbar views. */
-import { $, prefersReducedMotion } from '../core/dom.js';
+import { $, prefersReducedMotion, updateValue } from '../core/dom.js';
 import { canRestore } from '../core/history.js';
 import { state, crew, boot } from '../core/store.js';
 import { resultFor, visibleViolations } from '../analysis-state.js';
@@ -28,16 +29,18 @@ export function renderRoster() {
     }
     setText($('.roster-avatar', item), rankAbbr(c.rank, c.sheet));
     setText($('.r-name', item), c.name);
-    setText($('.r-sub', item), c.rank + (c.watchkeeper ? ' · 值班' : ' · 不值班'));
-    item.title = '切换至 ' + c.name + '（WatchKeeper 仅显示，不参与检查）';
+    setText($('.r-sub', item), c.rank + (c.watchkeeper ? tr(' · 值班', ' · Watch') : tr(' · 不值班', ' · No watch')));
+    item.title = c.name + ' · ' + c.rank + tr('（WatchKeeper 仅显示，不参与检查）', ' (watch status does not affect checks)');
     item.classList.toggle('active', i === state.selected);
     item.setAttribute('aria-current', String(i === state.selected));
     const res = resultFor(i);
     const count = visibleViolations(res?.violations).length;
     const badge = $('.roster-badge', item);
     badge.className = 'roster-badge ' + (!res ? 'pending' : count ? 'bad' : 'ok');
-    setText(badge, !res ? (state.analysisError ? '!' : '…') : count ? String(count) : '✓');
-    badge.title = state.analysisError ? '检查失败' : !res ? '检查中' : count ? count + ' 项违规' : '本页未检出违规（仅内置规则自动检查）';
+    updateValue(badge, !res ? (state.analysisError ? '!' : '—') : count ? String(count) : '✓');
+    badge.setAttribute('aria-busy', String(state.pendingCrew.has(c)));
+    badge.title = state.analysisError ? tr('检查失败', 'Check failed') : !res ? '—' : count ? count + tr(' 项违规', count === 1 ? ' finding' : ' findings') : tr('本页未检出违规（仅内置规则自动检查）', 'No findings under built-in checks');
+    item.setAttribute('aria-label', c.rank + ' ' + c.name + ' · ' + badge.title);
   });
   const active = list.children[state.selected];
   if (active && previous !== active) {
@@ -59,7 +62,7 @@ export function renderRoster() {
   if (addBtn) {
     const full = state.data.crew.length >= boot.input.maxCrew;
     addBtn.disabled = full;
-    addBtn.title = full ? '人员数量已达 ' + boot.input.maxCrew + ' 人上限' : '添加人员';
+    addBtn.title = full ? tr('人员数量已达 ' + boot.input.maxCrew + ' 人上限', `Limit of ${boot.input.maxCrew} crew reached`) : tr('添加人员', 'Add crew member');
   }
 }
 

@@ -5,11 +5,11 @@ import { state } from '../core/store.js';
 import { syncHeaderInputs } from './header.js';
 import { renderRoster, renderHistory } from './roster.js';
 import { renderCrewMeta } from './crew.js';
-import { renderGrid, applyRowHighlights, revealWindow, setGridTabStop } from './grid.js';
+import { renderGrid, applyRowHighlights, setGridTabStop } from './grid.js';
 import { renderReasons, focusFirstReason } from './reasons.js';
 import { renderSummary, updateStatus } from './summary.js';
 
-function refreshWorkspace(includeGrid) {
+function refreshWorkspace(includeGrid, options) {
   renderRoster();
   renderCrewMeta();
   if (includeGrid) {
@@ -19,18 +19,18 @@ function refreshWorkspace(includeGrid) {
   } else {
     applyRowHighlights();
   }
-  renderReasons();
+  renderReasons(options);
   renderSummary();
   updateStatus();
 }
 
 export function refreshAnalysisUI() {
-  refreshWorkspace(false);
+  refreshWorkspace(false, { preserveReview: true });
 }
 
-export function renderAll() {
+export function renderAll(options) {
   syncHeaderInputs();
-  refreshWorkspace(true);
+  refreshWorkspace(true, options);
 }
 
 export function selectCrew(index, opts) {
@@ -43,14 +43,11 @@ export function selectCrew(index, opts) {
   refreshWorkspace(true);
   const gs = $('#grid-scroll');
   if (changed) {
-    if (!options.scrollDay) {
-      gs.scrollTop = gs.scrollLeft = 0;
-      setGridTabStop($('td.cell', gs));
-    }
+    gs.scrollTop = gs.scrollLeft = 0;
+    setGridTabStop($('td.cell', gs));
     if (!prefersReducedMotion()) {
       $('.crew-identity').animate([{ opacity: .45 }, { opacity: 1 }], { duration: 160 });
     }
   }
-  if (options.scrollDay) revealWindow(options.scrollDay, options.start, options.end);
-  else if (options.focusReasons) focusFirstReason();
+  if (options.focusReasons) focusFirstReason();
 }

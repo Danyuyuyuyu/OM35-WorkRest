@@ -21,8 +21,7 @@ export function visibleTotals(analysis) {
   }
   return { total: total, crews: crews };
 }
-/* A result is only usable for display/export when it belongs to the
-   current data version and no newer check is in flight or failed. */
+/* Actions and export must never consume the visual preview. */
 export function freshAnalysis() {
   if (state.analyzing || state.analysisError || !state.analysis) return null;
   if (state.analysisVersion !== state.editVersion) return null;
@@ -31,16 +30,25 @@ export function freshAnalysis() {
 export function isAnalysisFresh() {
   return !!freshAnalysis();
 }
-export function resultFor(index) {
-  const analysis = freshAnalysis();
-  if (!analysis || !Array.isArray(analysis.crew)) return null;
-  return analysis.crew[index] || null;
+export function displayAnalysis() {
+  return state.analyzing ? state.analysis : freshAnalysis();
 }
-/* Invalidate both the result and any outstanding request. */
-export function invalidateAnalysis() {
-  state.analysis = null;
+export function resultFor(index) {
+  return displayAnalysis()?.crew[index] || null;
+}
+export function invalidateAnalysis(reset) {
+  if (reset) {
+    state.analysis = null;
+    state.checkedCrew = [];
+    state.lastAnalyzeAt = null;
+    state.pendingCrew.clear();
+  } else if (state.analysis && state.checkedCrew.length !== state.data.crew.length) {
+    // Add/remove can shift row numbers. Reattach previews by person identity.
+    const byPerson = new Map(state.checkedCrew.map((person, index) => [person, state.analysis.crew[index]]));
+    state.checkedCrew = state.data.crew.slice();
+    state.analysis = { crew: state.checkedCrew.map(person => byPerson.get(person)) };
+  }
   state.analysisError = null;
   state.analysisVersion = -1;
-  state.lastAnalyzeAt = null;
   state.analysisSeq += 1;
 }

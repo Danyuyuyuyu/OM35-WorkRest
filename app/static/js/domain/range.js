@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n.js';
 /* Rectangles use inclusive day (1..31) and half-hour (0..47) bounds. */
 import { inService } from '../core/date.js';
 
@@ -22,21 +23,21 @@ export function selected(person, ranges) {
 }
 
 export function matrix(person, r) {
-  if (!complete(person,r)) throw Error('请只复制记录期内的完整矩形。');
+  if (!complete(person,r)) throw Error(tr('请只复制记录期内的完整矩形。', 'Copy a complete rectangle within the service period.'));
   return person.marks.slice(r.top-1,r.bottom).map(row => row.slice(r.left,r.right+1));
 }
 
 export function parseCells(text) {
-  if (text.length > 16384) throw Error('复制内容过大。');
+  if (text.length > 16384) throw Error(tr('复制内容过大。', 'Clipboard content is too large.'));
   const rows = text.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(line =>
     line.split('\t').map(cell => {
       const value = cell.trim().toUpperCase();
       if (['V','X'].includes(value)) return value;
       if (['','0','B'].includes(value)) return '0';
-      throw Error('仅可粘贴工时格（V、X、B、0 或空白）。');
+      throw Error(tr('仅可粘贴工时格（V、X、B、0 或空白）。', 'Only V, X, B, 0 or blank cells can be pasted.'));
     }).join(''));
   if (rows.length > 31 || rows[0].length > 48 || rows.some(row => row.length !== rows[0].length))
-    throw Error('请复制最多 31 行、48 列的矩形区域。');
+    throw Error(tr('请复制最多 31 行、48 列的矩形区域。', 'Copy a rectangle up to 31 rows by 48 columns.'));
   return rows;
 }
 
@@ -45,8 +46,8 @@ export function pasteRanges(person, ranges, rows) {
   return ranges.map(target => {
     const r = width(target) === 1 && height(target) === 1 ?
       { ...target, right: target.left+w-1, bottom: target.top+h-1 } : target;
-    if (r.right > 47 || !complete(person,r)) throw Error('粘贴会超出当天或记录期，未做修改。');
-    if (width(r)%w || height(r)%h) throw Error('请点选粘贴起点，或选择原区域大小的整数倍。');
+    if (r.right > 47 || !complete(person,r)) throw Error(tr('粘贴会超出当天或记录期，未做修改。', 'Paste would exceed the day or service period. No changes made.'));
+    if (width(r)%w || height(r)%h) throw Error(tr('请点选粘贴起点，或选择原区域大小的整数倍。', 'Click a starting cell or select a whole multiple of the source dimensions.'));
     return r;
   });
 }

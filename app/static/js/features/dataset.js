@@ -1,3 +1,4 @@
+import { tr, monthName } from '../core/i18n.js';
 /* Monthly drafts are independent. Only a new month inherits the roster. */
 import { $, showToast } from '../core/dom.js';
 import { state } from '../core/store.js';
@@ -5,7 +6,7 @@ import { daysInMonth } from '../core/date.js';
 import { hasAnyMarks } from '../domain/roster.js';
 import { changeMonth, updateRecords } from '../core/actions.js';
 import { syncMonthSelects } from '../views/header.js';
-import { demo, flushDraft, readDraft } from './drafts.js';
+import { demo, flushDraft, readDraft, protect } from './drafts.js';
 
 export async function onMonthChange() {
   const year = Number($('#year').value);
@@ -16,29 +17,29 @@ export async function onMonthChange() {
   try {
     if (!await flushDraft()) return;
     const draft = await readDraft(year * 100 + month);
-    const action = draft ? '打开本机草稿（' + draft.data.ship.name + '）'
-      : '沿用当前船舶、名单和排班模板，新月份的空白按休息计算';
-    if (!confirm(`切换到 ${year} 年 ${month} 月？\n${action}。` + (demo ? '\n示例窗口不会保存当前修改。' : ''))) return;
+    const action = draft ? tr('打开本机草稿（' + draft.data.ship.name + '）', `Open local draft (${draft.data.ship.name})`)
+      : tr('沿用当前船舶、名单和排班，新月份的空白按休息计算', 'Keep the vessel, crew and schedule. Blank cells count as rest');
+    if (!confirm(tr(`切换到 ${year} 年 ${month} 月？\n${action}。`, `Switch to ${monthName(month)} ${year}?\n${action}.`) + (demo ? tr('\n示例窗口不会保存当前修改。', '\nDemo changes will not be saved.') : ''))) return;
     changeMonth(year, month, draft);
     $('#grid-scroll').scrollTo(0, 0);
-    showToast(draft ? '已恢复该月草稿。' : '已建立空白月份。', 'ok');
+    showToast(draft ? tr('已恢复该月草稿。', 'Monthly draft restored.') : tr('已建立空白月份。', 'New month created.'), 'ok');
   } catch (error) {
-    showToast('切换失败，已保留当前记录。' + error.message, 'error');
+    showToast(tr('切换失败，已保留当前记录。', 'Month unchanged. Current records kept. ') + error.message, 'error');
   } finally {
     $('#app').inert = false;
   }
 }
 
-export function onClearHours() {
+export async function onClearHours() {
   if (!state.data) return;
-  if (!hasAnyMarks(state.data)) { showToast('当前没有工时记录可清空。'); return; }
-  const ok = window.confirm('将清空所有人员的工时记录，空白计为休息（人员、船舶信息、备注与事件保留），是否继续？');
-  if (!ok) return;
+  if (!hasAnyMarks(state.data)) { showToast(tr('当前没有工时记录可清空。', 'No recorded hours to clear.')); return; }
+  const ok = window.confirm(tr('将清空所有人员的工时记录，空白计为休息（人员、船舶信息、备注与事件保留），是否继续？', 'Clear this month’s recorded hours for all crew? Blanks count as rest. Crew, vessel details, remarks and events will be kept.'));
+  if (!ok || !await protect('clear')) return;
   const changes = new Map();
   state.data.crew.forEach((c) => {
     if (!hasAnyMarks({ crew: [c] })) return;
     changes.set(c, { marks: Array(daysInMonth()).fill('0'.repeat(48)) });
   });
   if (!updateRecords(changes)) return;
-  showToast('已清空所有人员的工时记录；备注与事件保留。', 'ok', 3200);
+  showToast(tr('已清空所有人员的工时记录；备注与事件保留。', 'All hours cleared. Remarks and events kept.'), 'ok', 3200);
 }

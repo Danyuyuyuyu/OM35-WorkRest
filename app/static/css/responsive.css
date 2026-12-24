@@ -1,105 +1,188 @@
 :root.compact {
   --row-h: 22px; --hour-h: 22px; --half-h: 15px; --day-w: 66px;
-  --total-w: 46px; --rail: clamp(185px,15.5vw,232px); --pad: 14px;
+  --total-w: 46px; --rail: clamp(185px,15.5vw,220px); --pad: 14px;
+  --top-h: 48px; --who-h: 44px; --foot-h: 29px;
 }
-.compact .topbar { height: 48px; }
-.compact .who { height: 58px; gap: 12px; }
-.compact #crew-avatar { height: 38px; width: 38px; font-size: 14px; }
-.compact #crew-name, .compact .stat b { font-size: 16px; }
-.compact .toolbar, .compact .rail-head { height: 42px; }
 .compact .roster-item { height: 34px; font-size: 12px; }
 .compact .toolbar button { height: 29px; }
 .compact #schedule-grid { font-size: 12px; }
-.compact .statusbar { height: 29px; }
 .compact .day-inner { gap: 4px; }
-.compact .review-head { padding-block: 2px; }
+.compact .panel-block { padding: 12px; }
+.compact .review-head { padding-block: 4px; }
 .compact #check-stats b { font-size: 13px; }
-/* Leave room for the browser chrome on a 1080p desktop. */
-@media (min-width: 1600px) and (min-height: 900px) {
+
+/* Include the row border, both header rows and browser rounding in the budget. */
+@media (min-width: 1400px) and (min-height: 820px) {
   :root:not(.compact) #schedule-grid {
-    --row-h: clamp(19px, (100dvh - 274px) / var(--month-days) - 1px, 27px);
+    --available: calc(100dvh - var(--top-h) - var(--who-h) - var(--foot-h) - var(--hour-h) - var(--half-h) - 2px);
+    --row-h: clamp(18px, var(--available) / var(--month-days) - 1px, 30px);
   }
 }
-@media (max-width: 1279px) {
+@media (min-width: 1400px) {
+  .topbar .modes { position: absolute; left: 50%; transform: translateX(-50%); }
+  .topbar .vessel { max-width: calc(50vw - var(--rail) - 340px); }
+  #schedule-grid { --remark-w: clamp(110px, 22vw - 198px, 262px); --cell-w: 14px; }
+  .compact #schedule-grid { --cell-w: 13px; }
+  .entry-selection .panel-block { min-height: 142px; }
+  /* Compact list below the full timeline and selected rule. */
+  #reasons-body { padding: 9px 12px; }
+  .reason-card { display: grid; grid-template-columns: 1fr; align-items: center; padding: 6px; margin: 0; }
+  .reason-card .reason-title, .reason-card .timeline { display: none; }
+  .reason-card .reason-top, .reason-card .reason-date { grid-area: 1 / 1; }
+  .reason-card .reason-date { display: block; font-size: 12px; margin-left: 39px; }
+  #reason-detail { padding: 12px 15px; }
+  #check-stats { padding: 10px 15px; }
+  #check-stats .stat + .stat { margin-top: 5px; }
+  .rest-list { margin-top: 10px; }
+  .reason-delta { margin-bottom: 9px; }
+  .reason-window { margin-bottom: 6px; }
+  .reason-more { margin-top: 6px; }
+}
+@media (max-width: 1650px) {
+  :root { --pad: 12px; --day-w: 62px; --total-w: 46px; }
+  .topbar { gap: 5px; }
+  .key-labels, .corner small { display: none; }
+  .roster-item { font-size: 12px; gap: 4px; padding: 0 5px; }
+  .roster-avatar { width: 32px; font-size: 11px; }
+  .who { gap: 5px; }
+  .person { display: block; }
+  #crew-name { font-size: 16px; }
+  .meta { font-size: 11px; gap: 6px; }
+  .panel-block { padding: 12px; }
+  #schedule-grid .half-head { font-size: 10px; }
+  .reason-card .reason-date { font-size: 11px; margin-left: 32px; }
+  .day-inner { gap: 2px; }
+  #range-time { font-size: 18px; }
+  .toolbar button { padding-inline: 5px; }
+  .panel-title { gap: 4px; padding-inline: 10px; }
+  .compact .person { display: flex; }
+}
+@media (max-width: 1399px) {
+  /* Reuse the same controls above the grid and dock review below it. */
+  :root { --hour-h: 26px; --half-h: 18px; --who-h: 64px; }
+  main { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: var(--who-h) auto minmax(0,1fr) auto; }
+  #entry-panel, .reviewing #entry-panel { display: contents; }
+  .entry-selection, .entry-totals, .block-title, #entry-review { display: none; }
+  .entry-month { grid-area: 1 / 2; display: flex; align-items: center; padding: 0 10px 0 0; }
+  .toolbar { grid-area: 2 / 1 / 3 / -1; display: flex; align-items: center; padding: 5px 10px; border: none; border-top: 1px solid var(--line); }
+  .toolbar .brush-btn { min-width: 65px; }
+  .toolbar > button { padding-inline: 10px; border-color: transparent; }
+  .compact .panel-block { padding: 5px 10px; }
+  .grid-scroll { grid-area: 3 / 1 / 4 / -1; }
   #schedule-grid { --cell-w: 14px; }
+  #crew-stats { display: flex; }
+  #crew-stats .stat { flex-direction: column; min-width: 76px; margin: 0; gap: 0; font-size: 11px; }
+  #crew-stats .stat + .stat { border-left: 1px solid var(--line); }
+  .who button > span { display: none; }
+  .who .meta { max-width: 100%; }
+  .compact .person { display: block; }
+  .compact #crew-name { font-size: 14px; }
+  .compact .crew-title-line, .compact #btn-edit { height: 21px; }
+  #reasons-panel {
+    grid-area: 4 / 1 / 5 / -1; display: grid; grid-template-columns: auto minmax(0,1fr);
+    grid-template-rows: auto minmax(0,1fr); border: none; border-top: 1px solid var(--line-strong);
+    height: min(39vh,350px);
+  }
+  .panel-title { grid-area: 1 / 2; height: auto; }
+  .review-head { grid-area: 1 / 1; flex-wrap: nowrap; padding: 4px 8px; }
+  .review-head select { width: 120px; }
+  .review-scroll { grid-area: 2 / 1 / 3 / -1; display: flex; align-items: start; }
+  #reason-detail, #reasons-body, #check-stats { flex: 1; min-width: 0; padding: 9px; }
+  #check-stats .stat { font-size: 11px; }
+  .reason-card { padding: 5px; }
+  .statusbar { gap: 10px; }
 }
 @media (max-width: 1199px) {
-  :root, :root.compact { --rail: 184px; --day-w: 62px; --total-w: 42px; --cell-w: 14px; --pad: 12px; }
-  .offline, .corner small { display: none; }
-  .roster-item, .compact .roster-item { gap: 4px; padding: 0 4px 0 6px; font-size: 11.5px; }
-  .roster-avatar { width: 30px; font-size: 11px; }
-  .who { gap: 9px; }
-  #crew-stats .stat { width: 78px; }
-  #check-stats .stat { gap: 4px; font-size: 11px; }
-  #check-stats b { font-size: 12px; }
-  .topbar { gap: 4px; }
-  #ship-label { max-width: 17vw; }
-  .day-inner { gap: 3px; }
-  .toolbar { gap: 1px; }
-  .brand { padding-right: 10px; }
-  .statusbar { gap: 12px; }
-}
-@media (max-width: 1099px) {
-  #schedule-grid { --cell-w: 12px; --remark-w: 94px; }
-  #schedule-grid .half-head { font-size: 9px; }
+  :root, :root.compact { --rail: 184px; --day-w: 58px; --total-w: 42px; --pad: 9px; }
+  .brand { font-size: 17px; padding: 0 10px; }
+  .topbar { gap: 3px; }
+  #ship-label { max-width: 15vw; }
+  .period { padding-left: 0; }
+  .period select { padding-inline: 3px; font-size: 13px; }
+  .roster-item, .compact .roster-item { font-size: 11.5px; }
+  .summary-pill { margin: 6px; font-size: 12px; }
   .daily-remark small { display: none; }
   .daily-remark button { font-size: 12px; padding-inline: 5px; }
+  .who button { padding-inline: 5px; }
+  .toolbar { gap: 2px; }
+  .toolbar > button { padding-inline: 6px; }
+  #schedule-grid { --cell-w: 12px; --remark-w: 94px; }
+  #schedule-grid .half-head { font-size: 9px; }
+  #crew-stats .stat { min-width: 65px; }
 }
 @media (max-width: 959px) {
+  .workspace { padding-left: var(--slim); }
+  #schedule-grid { --remark-w: 86px; }
   aside { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 225px; box-shadow: 5px 0 15px #00132433; }
-  #btn-night span, #btn-compact span, #btn-page1 span, #analysis-time { display: none; }
-  #btn-page1 { padding: 0 7px; }
-  .brand { font-size: 16px; }
+  .folded aside { box-shadow: none; }
+  .brand { width: auto; padding: 0 7px; gap: 5px; background: var(--card); box-shadow: none; }
+  .brand small, .vessel summary svg, .modes svg { display: none; }
   #btn-export { min-width: 92px; padding: 0 8px; }
   .brand svg { width: 23px; }
-  .meta { font-size: 11px; gap: 6px; }
-  #check-stats { overflow: auto; gap: 12px; }
-  .compact #check-stats b { font-size: 12px; }
-  #check-stats .stat { padding-left: 6px; }
+  .modes button { width: 49px; }
+  .review-scroll { display: block; }
+  .toolbar { overflow-x: auto; }
+  .toolbar button { flex: none; }
+  .panel-title { font-size: 12px; }
+  #draft-status, #save-state, #cursor-info { overflow: hidden; text-overflow: ellipsis; }
 }
 @media (max-width: 760px) {
-  .topbar, .compact .topbar { flex-wrap: wrap; height: auto; padding: 5px 8px; }
+  .topbar { flex-wrap: wrap; height: auto; padding: 4px 6px; }
+  .brand { height: 34px; }
+  .topbar .period + .grow { display: block; flex: 0 0 100%; height: 0; }
   .vessel { flex: 1; }
-  .vessel summary { justify-content: start; }
-  #ship-label { max-width: 38vw; }
-  .topbar .grow { order: 1; flex-basis: 100%; height: 0; }
-  .topbar > button, #more { order: 2; }
-  .vessel .pop { left: -74px; }
-  #btn-export { margin-left: auto; }
-  .compact .who, .who { flex-wrap: wrap; height: auto; padding: 6px 10px; gap: 4px; }
+  .vessel summary { justify-content: start; gap: 3px; }
+  #ship-label { max-width: 32vw; }
+  .topbar > .grow { display: none; }
+  .topbar .modes { margin-right: auto; }
+  .topbar .period { margin-right: 6px; }
+  #more .pop { top: calc(100% + 6px); max-height: calc(100dvh - 100px); }
+  .vessel .pop { left: -75px; }
+  .topbar > button, .topbar summary { padding: 0 5px; }
+  main { grid-template-rows: auto auto minmax(0,1fr) auto; }
+  .entry-month, .legend, #save-state, .panel-title > svg { display: none; }
+  .who { grid-column: 1 / -1; flex-wrap: wrap; padding: 5px; }
   .crew-identity { width: 100%; }
-  .who .grow, .divider, .toolbar button > span, .legend, #save-state { display: none; }
-  #crew-stats .stat { width: 70px; font-size: 11px; }
-  #crew-stats .stat b { font-size: 14px; }
-  .chip { margin-left: auto; }
-  .toolbar button { padding-inline: 5px; min-width: 28px; }
-  .brush-btn { font-size: 0; gap: 0; }
-  .review-head { gap: 3px; }
-  .review-head select { min-width: 0; max-width: 33vw; }
+  .toolbar > button { padding-inline: 5px; }
   .statusbar { gap: 4px; padding: 0 4px; }
-  .modal-foot, .page1-prefill-actions { flex-wrap: wrap; }
+  .statusbar > span:not(#analysis-time), #draft-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #analysis-time { min-width: 0; }
+  #cursor-info, #selection-info { display: none; }
+  .modal-foot { flex-wrap: wrap; }
+  #reasons-panel { grid-template-rows: auto auto minmax(0,1fr); height: min(46vh,380px); }
+  .panel-title { grid-area: 1 / 1 / 2 / -1; }
+  .review-head { grid-area: 2 / 1 / 3 / -1; }
+  .review-head button { font-size: 12px; padding-inline: 5px; }
+  .review-head select { flex: 1; }
+  .review-scroll { grid-row: 3; }
 }
 @media (max-width: 475px) {
-  #cursor-info, .brand svg { display: none; }
-  .vessel summary { font-size: 12px; gap: 2px; }
-  #crew-stats .stat { width: 61px; }
+  #schedule-grid .daily-remark { position: relative; }
+  #schedule-grid thead .daily-remark { position: sticky; right: auto; }
+  #schedule-grid .daily-overtime { right: 0; }
+  #schedule-grid .daily-total { right: var(--total-w); }
+  #cursor-info, .brand svg, #btn-export svg { display: none; }
+  #service-status { margin-right: 0; font-size: 11px; gap: 4px; }
+  #service-status:lang(en) { min-width: 88px; }
+  #btn-export { font-size: 12px; min-width: 80px; }
   .period select { font-size: 12px; padding-inline: 1px; }
   .vessel .pop { left: -60px; }
 }
 @media (max-height: 820px), (max-width: 960px) {
-  .page1-body { overflow: auto; }
-  .page1-table-wrap { min-height: 205px; }
   .modal-head, .modal-foot { padding: 8px 14px; }
   .modal-head h3 { font-size: 17px; }
-  .page1-intro, .page1-format, .page1-prefill-note { line-height: 1.4; }
-  .page1-intro { padding: 3px 8px; }
 }
-@media (max-width: 1240px) {
-  .toolbar button { padding-inline: 5px; }
-  .brush-btn { min-width: 60px; }
-  .toolbar > button > span { display: none; }
+
+/* The Chinese view includes English captions. Show just one label in English. */
+html:lang(en) :is(.corner small, .daily-remark small, #quick-fill kbd,
+  .form-field em:not(.crew-id-hint)) { display: none; }
+html:lang(en) .brand small { letter-spacing: 0; }
+html:lang(en) .toolbar > button { font-size: 12px; }
+html:lang(en) .summary-pill { font-size: 12px; }
+@media (max-width: 1399px) {
+  html:lang(en) .toolbar > button { padding-inline: 6px; }
+  html:lang(en) .brand small { display: none; }
 }
-@media (max-width: 760px) {
-  .toolbar { overflow-x: auto; }
-  .toolbar button { min-width: 28px; flex: none; }
+@media (max-width: 959px) {
+  html:lang(en) .modes button { width: 58px; font-size: 12px; }
 }

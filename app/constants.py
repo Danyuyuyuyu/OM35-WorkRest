@@ -1,7 +1,7 @@
 """Shared constants for the OM35 work/rest checker."""
 from __future__ import annotations
 
-VERSION = "2.7.0"
+VERSION = "2.11.0"
 MAX_BODY = 8 * 1024 * 1024
 # Space for the save envelope, including selection and revision numbers.
 MAX_MONTH_BYTES = MAX_BODY - 128

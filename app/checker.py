@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 from datetime import datetime, timedelta
+from threading import Lock
 from typing import Any
 
-from app.constants import LIMITS, RULES
+from app.constants import LIMITS, MAX_CREW, RULES
 from app.records import (EVENT_TYPES, SLOTS_PER_DAY, ValidationError, days_in_month,
                          halfhour_label, load_sample, normalize_crew, normalize_ship, normalize_state)
 
@@ -128,15 +130,15 @@ def neighbor_periods(year: int, month: int) -> tuple[int, int]:
     return prev.year * 100 + prev.month, following.year * 100 + following.month
 
 
-def _neighbors(current: dict, adjacent: list[dict]) -> dict:
+def _neighbors(current: dict, adjacent: list[dict], same_vessel=False) -> dict:
     vessel = _vessel(current["ship"])
-    if not vessel[1]:
+    if not same_vessel and not vessel[1]:
         return {}
     allowed = neighbor_periods(current["year"], current["month"])
     result = {}
     for state in adjacent:
         period = state["year"] * 100 + state["month"]
-        if period in allowed and _vessel(state["ship"]) == vessel:
+        if period in allowed and (same_vessel or _vessel(state["ship"]) == vessel):
             result[period] = (_unique_people(state), days_in_month(state["year"], state["month"]))
     return result
 
@@ -334,18 +336,48 @@ def check_all(state: Any, *, adjacent=()) -> dict[str, Any]:
     return check_month(normalize_state(state), adjacent=[normalize_state(raw) for raw in adjacent])
 
 
-def check_month(normalized: dict, *, adjacent=()) -> dict[str, Any]:
+class CrewCheckCache:
+    """Bounded, process-local reuse for the HTTP service. Results are read-only."""
+    def __init__(self):
+        self._entries = OrderedDict()
+        self._lock = Lock()
+
+    def check(self, person, year, month, before, after, notes, *, vessel, force):
+        key = (vessel, year, month, person["sheet"])
+        # Rebuild identity matches and both neighboring periods on every request.
+        # Only free text remarks are independent of the rule and event checks.
+        inputs = ({k: v for k, v in person.items() if k != "remarks"}, before, after, notes)
+        with self._lock:
+            entry = self._entries.get(key)
+            if not force and entry and entry[0] == inputs:
+                self._entries.move_to_end(key)
+                return entry[1]
+        result = analyze_crew(person, year, month, before=before, after=after, notes=notes)
+        with self._lock:
+            self._entries[key] = (inputs, result)
+            self._entries.move_to_end(key)
+            if len(self._entries) > 2 * MAX_CREW:
+                self._entries.popitem(last=False)
+        return result
+
+
+def check_month(normalized: dict, *, adjacent=(), same_vessel=False, cache=None,
+                vessel=None, force=False) -> dict[str, Any]:
     """Check canonical records already validated at input or draft load."""
     year, month = normalized["year"], normalized["month"]
     dim = days_in_month(year, month)
     periods = neighbor_periods(year, month)
     unique = _unique_people(normalized)
-    neighbors = _neighbors(normalized, adjacent)
+    neighbors = _neighbors(normalized, adjacent, same_vessel)
     results = []
     for person in normalized["crew"]:
         matches = neighbors if unique[_identity(person)] else {}
         before, after, notes = _context(person, dim, periods, matches)
-        results.append(analyze_crew(person, year, month, before=before, after=after, notes=notes))
+        if cache is None:
+            result = analyze_crew(person, year, month, before=before, after=after, notes=notes)
+        else:
+            result = cache.check(person, year, month, before, after, notes, vessel=vessel, force=force)
+        results.append(result)
     total = sum(len(p["violations"]) for p in results)
     return {
         "ok": all(p["ok"] for p in results), "year": year, "month": month, "daysInMonth": dim,

@@ -39,7 +39,23 @@ async function run(browser, base) {
     await p.waitForTimeout(350);
     await p.screenshot({ path: path.join(process.env.OM35_SCREENSHOTS, name + '.png') });
   };
+  const more = async selector => {
+    await p.click('#more summary');
+    await p.click(selector);
+    if (await p.locator('#more').evaluate(el => el.open)) await p.keyboard.press('Escape');
+  };
   const confirm = () => p.once('dialog', d => d.accept());
+  if (process.env.OM35_SCHEDULE_ONLY) {
+    await require('./schedule.cjs')({p,base,ready,more,shot,row});
+    return assert.deepEqual(errors,[]);
+  }
+  if (!process.env.OM35_RANGE_ONLY) {
+    await require('./menu-language.cjs')({p,base,ready,row,shot,roster,more});
+    if (process.env.OM35_MENU_ONLY) return assert.deepEqual(errors, []);
+    await require('./schedule.cjs')({p,base,ready,more,shot,row});
+    await require('./workspace.cjs')({p,base,ready,row,shot,roster,more});
+    if (process.env.OM35_WORKSPACE_ONLY) return assert.deepEqual(errors, []);
+  }
   await require('./grid-selection.cjs')({p,base,ready,row,shot,roster});
   if (process.env.OM35_RANGE_ONLY) return assert.deepEqual(errors, []);
   await p.goto(base);
@@ -87,14 +103,14 @@ async function run(browser, base) {
   await roster.nth(4).click();
   await p.click('#more summary');
   assert.equal(await p.locator('#x-palette, [data-brush="B"]').count(), 0);
-  assert.equal(await p.locator('.brush-btn').count(), 3);
+  assert.equal(await p.locator('.toolbar .brush-btn').count(), 3);
   assert.match(await p.textContent('.toolbar [data-action="0"]'), /B休息/);
   assert.equal(await p.locator('td.cell.x').first().evaluate(c => getComputedStyle(c).color), 'rgb(0, 0, 204)');
   await p.click('#btn-rules');
   assert.match(await p.textContent('#rules-body'), /MLC-003.*空白计为休息/s);
   await shot('03-rules');
   await p.keyboard.press('Escape');
-  await p.click('#btn-page1');
+  await more('#btn-page1');
   await shot('04-page1');
   for (const [width, height] of [[1093,614],[1366,768],[1440,1000]]) {
     await p.setViewportSize({ width, height });
@@ -109,7 +125,9 @@ async function run(browser, base) {
   const download = p.waitForEvent('download');
   confirm();
   const exportReq = p.waitForRequest(r => r.url().endsWith('/api/export'));
+  const finalCheck = p.waitForRequest(r => r.url().endsWith('/api/analyze'));
   await p.click('#btn-export');
+  assert.equal((await finalCheck).headers()['x-om35-check'], 'full');
   assert.equal((await exportReq).postDataJSON().xPalette, undefined);
   const file = await download;
   assert.match(file.suggestedFilename(), /2026-11.*\.xlsx$/);
@@ -200,9 +218,10 @@ async function run(browser, base) {
   await dialog.accept();
   await esc;
   assert.equal(await p.textContent('#crew-name'), selectedName);
-  await p.click('#btn-page1');
+  await more('#btn-page1');
   confirm();
-  await p.click('#page1-prefill-current');
+  await p.click('#page1-fill');
+  await p.click('#page1-confirm-fill');
   await ready();
   const templateDay = await row(1);
   assert.match(templateDay, /^[VX0]+$/);
@@ -212,6 +231,7 @@ async function run(browser, base) {
   confirm();
   await p.click('#more summary');
   await p.click('#btn-clear');
+  await p.waitForFunction(() => [...document.querySelectorAll('td.cell')].every(td => !td.textContent));
   assert.equal(await row(1), '0'.repeat(48));
   await p.click('#btn-undo');
   assert.equal(await row(1), original);
@@ -281,9 +301,18 @@ async function run(browser, base) {
   await p.waitForFunction(() => document.querySelector('#month').value === '11');
   await ready();
   assert.equal(await row(1), original);
-  await p.click('#btn-focus');
-  assert(!await roster.first().isVisible());
-  await p.click('#btn-focus');
+  assert.equal(await p.locator('#btn-focus').count(), 0);
+  await p.click('#btn-collapse');
+  await p.waitForFunction(() => document.querySelector('aside').offsetWidth === 96);
+  assert(await roster.first().isVisible());
+  assert(!await roster.first().locator('.r-name').isVisible());
+  assert(await roster.first().locator('.roster-avatar').isVisible());
+  assert(await roster.first().locator('.roster-badge').isVisible());
+  assert.match(await p.innerText('.summary-short'), /项\n.*人/);
+  await shot('folded-roster');
+  await p.click('#btn-collapse');
+  await p.waitForSelector('.r-name');
+  const noteChecks = checks;
   await p.click('[data-remark-day="30"]');
   assert.equal(await p.locator('#remarks-dialog[open]').count(),0);
   const longRemark = '抵港 <AB> & ' + '装卸作业'.repeat(45);
@@ -292,6 +321,8 @@ async function run(browser, base) {
   await p.click('[data-remark-day="1"]');
   await p.fill('.remark-editor','TEST REMARK');
   await p.keyboard.press('Enter');
+  assert.equal(checks, noteChecks);
+  assert(await p.isEnabled('#btn-export'));
   assert.equal(await p.getAttribute('.remark-editor:focus','aria-label'),'2 日备注');
   const oldNote = await p.inputValue('.remark-editor');
   await p.fill('.remark-editor','DISCARD');
@@ -307,10 +338,10 @@ async function run(browser, base) {
   assert.notEqual(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
   await roster.nth(4).click();
   assert.equal(await p.textContent('[data-remark-day="1"]'), 'TEST REMARK');
-  await p.click('#btn-bars');
-  await p.click('#btn-night');
+  await more('#btn-bars');
+  await more('#btn-night');
   await p.setViewportSize({width: 1366, height: 864});
-  await p.click('#btn-compact');
+  await more('#btn-compact');
   await p.click('.vessel summary');
   await p.fill('#ship-name', 'TEST VESSEL');
   await p.click('#ship-done');
@@ -365,9 +396,10 @@ async function run(browser, base) {
   await p.keyboard.press('X');
   await checkHours(17);
   await ready();
-  await p.click('#btn-page1');
+  await more('#btn-page1');
   confirm();
-  await p.click('#page1-prefill-current');
+  await p.click('#page1-fill');
+  await p.click('#page1-confirm-fill');
   await ready();
   await p.waitForFunction(() => document.querySelector('#draft-status').textContent.startsWith('已保存'));
   await p.reload();
@@ -418,6 +450,7 @@ async function run(browser, base) {
     await p.setViewportSize({ width, height });
     await p.goto(base + '/?demo=1');
     await ready();
+    if (width === 390) await shot('phone-roster');
     const rects = await p.evaluate(() => {
       const box = sel => document.querySelector(sel).getBoundingClientRect();
       const grid = document.querySelector('#grid-scroll');
@@ -541,7 +574,7 @@ async function run(browser, base) {
   const fs = require('node:fs');
   const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'om35-tests-'));
   const server = spawn(process.env.PYTHON || 'python3', ['-B', '-u', '-c',
-    'from app import server; s=server.ThreadingHTTPServer((server.HOST,0),server.Handler); print(s.server_port); s.serve_forever()'],
+    'from app import server; server.LOG_PATH=server.DRAFT_PATH.parent.parent / "app.log"; s=server.ThreadingHTTPServer((server.HOST,0),server.Handler); print(s.server_port); s.serve_forever()'],
     { env: { ...process.env, LOCALAPPDATA: temp }, cwd: process.env.OM35_ROOT || path.resolve(__dirname, '..'), stdio: ['ignore','pipe','inherit'] });
   let browser;
   try {
@@ -549,7 +582,12 @@ async function run(browser, base) {
     const port = Number(data);
     assert(port > 0);
     browser = await chromium.launch({ channel: 'msedge', headless: true });
-    await run(browser, 'http://127.0.0.1:' + port);
+    const base = 'http://127.0.0.1:' + port;
+    if (!process.env.OM35_RECOVERY_ONLY && !process.argv.includes('--recovery')) await run(browser, base);
+    if (!process.env.OM35_SCHEDULE_ONLY && !process.env.OM35_MENU_ONLY && !process.env.OM35_WORKSPACE_ONLY && !process.env.OM35_RANGE_ONLY) {
+      await require('./recovery.cjs')(browser, base, temp);
+      await require('./fleet.cjs')(browser, base, temp);
+    }
   } finally {
     server.kill();
     await browser?.close();

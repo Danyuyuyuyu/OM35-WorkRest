@@ -1,6 +1,5 @@
 :root {
   color-scheme: light;
-  --header: #102d45;
   --paper: #f3f7fa;
   --card: #fff;
   --ink: #142e42;
@@ -8,11 +7,11 @@
   --line: #dce5eb;
   --line-strong: #bfced8;
   --hover: #e6eef4;
-  --work-bg: #cceee5;
+  --work-bg: #bfeee1;
   --work-ink: #076457;
-  --extra-bg: #e0e4ff;
+  --extra-bg: #d9e0ff;
   --extra-ink: #0000cc;
-  --accent: #08796c;
+  --accent: #007768;
   --accent-bg: #e0f5ef;
   --red: #ae342c;
   --red-bg: #feebe7;
@@ -23,17 +22,24 @@
   --font-body: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-num: "Consolas", "SFMono-Regular", "Menlo", monospace;
   --cell-w: 15px;
-  --day-w: 78px;
-  --total-w: 58px;
+  --day-w: 68px;
+  --total-w: 52px;
   --row-h: 27px;
-  --hour-h: 26px;
-  --half-h: 18px;
-  --rail: clamp(214px, 16vw, 272px);
+  --hour-h: 32px;
+  --half-h: 24px;
+  --rail: clamp(204px, 13.5vw, 232px);
+  --slim: 96px;
+  --side: clamp(256px, 16vw, 304px);
+  --top-h: 64px;
+  --who-h: 54px;
+  --foot-h: 33px;
+  --selected: #e5f2ff;
+  --window: #b16007;
+  --ease: cubic-bezier(.2,.75,.25,1);
   --pad: 20px;
 }
 :root.night {
   color-scheme: dark;
-  --header: #081620;
   --paper: #0f1e2b;
   --card: #152736;
   --ink: #d9e6ee;
@@ -52,7 +58,9 @@
   --red-border: #8e4e4b;
   --gold: #f1c070;
   --gold-bg: #403523;
-  --focus: #6fb8ff;
+  --focus: #8ac6ff;
+  --selected: #213f5a;
+  --window: #ffc477;
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }

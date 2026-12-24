@@ -1,3 +1,4 @@
+import { tr, monthName } from '../core/i18n.js';
 /* Header fields: ship/month selects, rank datalist and sync helpers. */
 import { $, esc } from '../core/dom.js';
 import { state, boot } from '../core/store.js';
@@ -9,13 +10,13 @@ export function fillYearOptions() {
   const maxYear = Math.max(2035, sampleYear, nowYear);
   const sel = $('#year');
   let html = '';
-  for (let y = minYear; y <= maxYear; y += 1) html += `<option value="${y}">${y} 年</option>`;
+  for (let y = minYear; y <= maxYear; y += 1) html += `<option value="${y}">${y}${tr(' 年','')}</option>`;
   sel.innerHTML = html;
 }
 export function fillMonthOptions() {
   const sel = $('#month');
   let html = '';
-  for (let m = 1; m <= 12; m += 1) html += `<option value="${m}">${m} 月</option>`;
+  for (let m = 1; m <= 12; m += 1) html += `<option value="${m}">${tr(m+' 月',monthName(m))}</option>`;
   sel.innerHTML = html;
 }
 export function populateRankDatalist() {
@@ -26,7 +27,7 @@ export function populateRankDatalist() {
 export function syncHeaderInputs() {
   if (!state.data) return;
   const ship = state.data.ship || {};
-  $('#ship-label').textContent = ship.name || '填写船名';
+  $('#ship-label').textContent = ship.name || tr('填写船名', 'Enter vessel name');
   $('#ship-name').value = ship.name || '';
   $('#ship-imo').value = ship.imo || '';
   $('#ship-updated').value = ship.updated || '';

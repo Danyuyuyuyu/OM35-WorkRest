@@ -134,6 +134,12 @@ def stage_package() -> None:
         STAGE / "runtime" / "python312.zip",
         STAGE / "app" / "services.py",
         STAGE / "app" / "migrations.py",
+        STAGE / "app" / "drafts.py",
+        STAGE / "app" / "recovery.py",
+        STAGE / "app" / "fleet.py",
+        STAGE / "app" / "transfer.py",
+        STAGE / "app" / "static" / "js" / "features" / "fleet.js",
+        STAGE / "app" / "static" / "js" / "features" / "recovery.js",
         STAGE / "app" / "workbook" / "__init__.py",
         STAGE / "app" / "static" / "js" / "core" / "actions.js",
     ]

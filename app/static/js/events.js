@@ -1,15 +1,16 @@
+import { tr } from './core/i18n.js';
 /* DOM event wiring. All listeners live here; handlers are imported from
    feature/view modules so this file reads as a map of user interactions. */
 import { $ } from './core/dom.js';
 import { state } from './core/store.js';
 import { updateShip } from './core/actions.js';
 import { scheduleAnalyze } from './analysis.js';
-import { renderReasons, setReasonsFilter } from './views/reasons.js';
+import { renderReasons, setReasonsFilter, activateReason, reasonCrew, reasonAtOffset, selectRest, clearReview } from './views/reasons.js';
 import { selectCrew } from './views/refresh.js';
 import { onMonthChange, onClearHours } from './features/dataset.js';
 import { openCrewModal, submitCrewForm, updateSuggestedSheet, clearCrewError, deleteCrew } from './features/crew.js';
 import { bindInlineRemarks, openRemarksModal, submitRemarks, clearRemarkInputs } from './features/remarks.js';
-import { openPage1Modal, savePage1Settings, resetPage1Draft, prefillFromPage1, updatePage1Field } from './features/page1.js';
+import { openPage1Modal, bindSchedule } from './features/page1.js';
 import { openRules } from './rulebook.js';
 import { handleExport } from './features/export.js';
 import { bindGridInput } from './features/grid-input.js';
@@ -25,7 +26,7 @@ export function bindEvents() {
         e.target.value = state.data.ship[field];
         return;
       }
-      if (field === 'name') $('#ship-label').textContent = e.target.value || '填写船名';
+      if (field === 'name') $('#ship-label').textContent = e.target.value || tr('填写船名', 'Enter vessel name');
     });
   }
   $('#year').addEventListener('change', onMonthChange);
@@ -49,21 +50,34 @@ export function bindEvents() {
   bindInlineRemarks();
   const panel = $('#reasons-panel');
   let trigger;
+  function reviewMode(open) {
+    panel.hidden = !open;
+    $('#app').classList.toggle('reviewing', open);
+    $('#mode-entry').setAttribute('aria-pressed',String(!open));
+    $('#mode-review').setAttribute('aria-pressed',String(open));
+  }
   function showReview(e) {
     trigger = e.currentTarget;
-    panel.hidden = false;
+    reviewMode(true);
     state.rulesFilter = 'all';
-    setReasonsFilter(trigger.id === 'crew-violation-chip' ? 'selected' : 'all');
+    setReasonsFilter(trigger.matches('#summary-pill, #review-open') ? 'all' : 'selected');
     $('#reasons-filter-' + state.reasonsFilter).focus();
-    $('#reasons-body').scrollTop = 0;
+    $('.review-scroll').scrollTop = 0;
   }
-  for (const selector of ['#crew-violation-chip', '#summary-pill', '#review-open']) {
+  for (const selector of ['#mode-review', '#entry-review', '#crew-violation-chip', '#summary-pill', '#review-open']) {
     $(selector).addEventListener('click', showReview);
   }
-  $('#review-close').onclick = () => {
-    panel.hidden = true;
-    trigger?.focus();
+  $('#mode-entry').onclick = $('#review-close').onclick = () => {
+    if (panel.hidden) return;
+    reviewMode(false);
+    clearReview();
+    trigger?.focus({preventScroll:true});
+    $('#schedule-grid').dispatchEvent(new Event('reviewclose'));
   };
+  $('#reason-detail').addEventListener('click', e => {
+    const button = e.target.closest('[data-rest]');
+    if (button) selectRest(button);
+  });
 
   // reasons
   $('#reasons-filter-selected').addEventListener('click', () => setReasonsFilter('selected'));
@@ -83,10 +97,15 @@ export function bindEvents() {
     state.rulesFilter = ruleSel.value || 'all';
     renderReasons();
   });
-  function jumpToReason(card) {
-    const { crewIndex, day, start, end } = card.dataset;
-    selectCrew(Number(crewIndex), { filter: 'selected', scrollDay: Number(day), start, end });
+  function jumpToReason(id) {
+    const index = reasonCrew(id);
+    if (index == null) return;
+    if (index !== state.selected) selectCrew(index);
+    $('#schedule-grid').dispatchEvent(new Event('reviewjump'));
+    activateReason(id);
   }
+  $('#reason-prev').onclick = () => jumpToReason(reasonAtOffset(-1));
+  $('#reason-next').onclick = () => jumpToReason(reasonAtOffset(1));
   $('#reasons-body').addEventListener('click', (e) => {
     if (e.target.closest('[data-retry-analysis]')) {
       scheduleAnalyze(0);
@@ -94,7 +113,7 @@ export function bindEvents() {
     }
     const card = e.target.closest('.reason-card');
     if (card) {
-      jumpToReason(card);
+      jumpToReason(Number(card.dataset.reason));
       return;
     }
     const group = e.target.closest('.reason-group-head');
@@ -107,7 +126,7 @@ export function bindEvents() {
     const card = e.target.closest('.reason-card');
     if (!card) return;
     e.preventDefault();
-    jumpToReason(card);
+    jumpToReason(Number(card.dataset.reason));
   });
 
   // grid selection and editing
@@ -116,11 +135,11 @@ export function bindEvents() {
   // dialogs: close buttons + backdrop. Inputs are snapshotted when a dialog
   // opens; Esc, backdrop and Cancel ask before throwing away edits. Programmatic
   // closes after Save/Prefill/Delete bypass this path deliberately.
-  const dialogSnapshot = (dlg) => Array.from(dlg.querySelectorAll('input, textarea, select')).map((el) => (
+  const dialogSnapshot = (dlg) => Array.from(dlg.querySelectorAll(dlg.id === 'page1-dialog' ? '.p1-input' : 'input, textarea, select')).map((el) => (
     el.type === 'checkbox' || el.type === 'radio' ? (el.checked ? '1' : '0') : el.value
   ));
   const dialogIsDirty = (dlg) => Array.isArray(dlg._openSnapshot) && JSON.stringify(dialogSnapshot(dlg)) !== JSON.stringify(dlg._openSnapshot);
-  const confirmDiscard = () => window.confirm('当前窗口有尚未保存的修改，确定放弃并关闭吗？');
+  const confirmDiscard = () => window.confirm(tr('当前窗口有尚未保存的修改，确定放弃并关闭吗？', 'Discard unsaved changes and close this window?'));
   const requestCloseDialog = (dlg) => {
     if (dialogIsDirty(dlg) && !confirmDiscard()) return;
     dlg.close();
@@ -156,15 +175,7 @@ export function bindEvents() {
   $('#remarks-form').addEventListener('submit', submitRemarks);
   $('#remarks-clear-btn').addEventListener('click', clearRemarkInputs);
 
-  // PAGE 1 schedule template modal
-  $('#page1-form').addEventListener('submit', (e) => { e.preventDefault(); savePage1Settings(); });
-  $('#page1-reset').addEventListener('click', resetPage1Draft);
-  $('#page1-prefill-current').addEventListener('click', () => prefillFromPage1('current'));
-  $('#page1-prefill-all').addEventListener('click', () => prefillFromPage1('all'));
-  $('#page1-rows').addEventListener('input', (e) => {
-    const input = e.target && e.target.closest ? e.target.closest('input.p1-input') : null;
-    if (input) updatePage1Field(input);
-  });
+  bindSchedule();
 
   window.addEventListener('beforeunload', (e) => {
     if (state.data && (unsaved() || state.exporting || Array.from(document.querySelectorAll('dialog[open]')).some(dialogIsDirty))) {

@@ -1,3 +1,5 @@
+import { protect } from './drafts.js';
+import { tr } from '../core/i18n.js';
 import { showToast } from '../core/dom.js';
 import { state, crew, boot } from '../core/store.js';
 import { selected, matrix, complete, parseCells, pasteRanges } from '../domain/range.js';
@@ -19,7 +21,7 @@ function change(ranges, value, note, onlyEmpty = false) {
   }
   if (note != null) {
     const overwrite = [...days].some(d => remarks[d] && remarks[d] !== note);
-    if (!onlyEmpty && overwrite && !confirm('替换选中日期已有的备注吗？')) return;
+    if (!onlyEmpty && overwrite && !confirm(tr('替换选中日期已有的备注吗？', 'Replace existing notes for the selected dates?'))) return;
     for (const day of days) {
       if (onlyEmpty && remarks[day]) continue;
       if (note) remarks[day] = note;
@@ -39,13 +41,13 @@ export function applyAction(name, ranges, syncNote, text) {
   } else if (name === 'sea' || name === 'port') {
     const match = matchPage1Rows(currentPage1Rows(state.data,boot.page1),[crew()]);
     const row = match.matched[0]?.row;
-    if (!row) throw Error('排班模板中没有匹配的职位，请先核对职位。');
+    if (!row) throw Error(tr('排班中没有匹配的职位，请先核对职位。', 'No matching schedule. Check the rank.'));
     const schedule = parsePage1Schedule(row[name], boot.input);
     if (!schedule.ok) throw Error(schedule.error);
     const note = name === 'sea' ? 'AT SEA' : 'IN PORT';
     change(ranges, (d,s,old) => old === 'X' ? 'X' : schedule.slots.has(s) ? 'V' : '0',
       syncNote ? note : null, true);
-    if (match.viaAb) showToast('通用 AB 使用了 AB1 排班。');
+    if (match.viaAb) showToast(tr('通用 AB 使用了 AB1 排班。', 'AB uses the AB1 schedule.'));
   } else if (['0','V','X'].includes(name)) {
     change(ranges, () => name);
   }
@@ -73,20 +75,20 @@ export function clipboardSource() {
 }
 
 export function copyCells(ranges, cut, clipboard) {
-  if (ranges.length !== 1) throw Error('剪切、复制请使用单个矩形选区。');
+  if (ranges.length !== 1) throw Error(tr('剪切、复制请使用单个矩形选区。', 'Select a single rectangle to cut or copy.'));
   const rows = matrix(crew(),ranges[0]);
   const text = rows.map(row => [...row].map(ch => ch === '0' ? '' : ch).join('\t')).join('\r\n')+'\r\n';
   const item = internal = { person:crew(), range:ranges[0], rows, cut, text, localOnly:!clipboard };
   if (clipboard) clipboard.setData('text/plain',text);
   else {
     const fallback = () => {
-      if (item === internal) showToast('已复制到程序内。向 Excel 复制请按 Ctrl+C。');
+      if (item === internal) showToast(tr('已复制到程序内。向 Excel 复制请按 Ctrl+C。', 'Copied within OM 35. Use Ctrl+C to copy to Excel.'));
     };
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).then(() => { item.localOnly = false; },fallback);
     } else queueMicrotask(fallback);
   }
-  showToast(cut ? '待剪切 · 粘贴后移动，Esc 取消' : '已复制选区 · Esc 取消', 'ok', 1300);
+  showToast(cut ? tr('待剪切 · 粘贴后移动，Esc 取消', 'Cut pending · Paste to move or Esc to cancel') : tr('已复制选区 · Esc 取消', 'Copied · Esc to cancel'), 'ok', 1300);
 }
 
 // Build all affected rows before committing. For overlapping moves, clear
@@ -108,7 +110,7 @@ export async function pasteCells(ranges, stillCurrent, text) {
     catch { text = item?.text; }
   }
   if (!stillCurrent() || version !== state.editVersion || item !== clipboardSource()) return;
-  if (!text) throw Error('请先复制工时，或按 Ctrl+V 粘贴。');
+  if (!text) throw Error(tr('请先复制工时，或按 Ctrl+V 粘贴。', 'Copy some hours first or press Ctrl+V to paste.'));
   const rows = parseCells(text);
   const dest = crew();
   const targets = pasteRanges(dest,ranges,rows);
@@ -120,11 +122,14 @@ export async function pasteCells(ranges, stillCurrent, text) {
     writeRows(updates.get(item.person),item.range,['0']);
   }
   for (const target of targets) writeRows(updates.get(dest),target,rows);
-  if (!same || moving) cancelClipboard();
+
   const changed = [...updates.keys()].filter(p => updates.get(p).some((row,i) => row !== p.marks[i]));
   if (changed.length) {
+    const size = targets.reduce((sum,r) => sum + (r.bottom-r.top+1)*(r.right-r.left+1),0);
+    if (size >= 48 && (!await protect('paste') || version !== state.editVersion)) return;
     const changes = new Map([...updates].map(([person, marks]) => [person, { marks }]));
     if (!updateRecords(changes, { linked: true })) return;
   }
+  if (!same || moving) cancelClipboard();
   return targets;
 }

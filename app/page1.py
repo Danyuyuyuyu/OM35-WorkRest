@@ -5,9 +5,8 @@ one in port for each rank.  The application treats this sheet as an editable
 roster template: its rows can be used to prefill a crew member's V/X marks,
 but the compliance checks always run on the final V/X marks themselves.
 
-Schedules use half-hour slots.  A schedule is a sequence of one or more
-``HHMM-HHMM`` intervals (``HH:MM`` and common separators/dashes are also
-accepted); times must lie on :00 or :30.  Intervals may cross midnight.  An
+Schedules use half-hour slots. Intervals accept HHMM-HHMM, HH:MM, whole
+hours (8-12), or eight digits (08001200). Intervals may cross midnight. An
 empty schedule means no planned work (a full day of rest).
 """
 from __future__ import annotations
@@ -106,10 +105,10 @@ class Interval:
         return f"{_clock_text(self.start)}-{_clock_text(self.end)}"
 
 
-_CLOCK_RE = re.compile(r"^(?:(\d{1,2}):(\d{2})|(\d{3,4}))$")
+_CLOCK_RE = re.compile(r"^(?:(\d{1,2}):(\d{2})|(\d{1,4}))$")
 _INTERVAL_RE = re.compile(
-    r"(?P<start>\d{1,2}:\d{2}|\d{3,4})\s*[-–—~～至]\s*"
-    r"(?P<end>\d{1,2}:\d{2}|\d{3,4})"
+    r"(?P<compact>\d{8})|(?P<start>\d{1,2}:\d{2}|\d{1,4})\s*[-–—~～至]\s*"
+    r"(?P<end>\d{1,2}:\d{2}|\d{1,4})"
 )
 _SEPARATORS = " \t\r\n,，;；、"
 
@@ -129,10 +128,10 @@ def _parse_clock(token: str, *, is_end: bool) -> int:
         minute = int(match.group(2))
     else:
         digits = match.group(3)
-        if len(digits) == 3:
-            hour, minute = int(digits[0]), int(digits[1:])
+        if len(digits) <= 2:
+            hour, minute = int(digits), 0
         else:
-            hour, minute = int(digits[:2]), int(digits[2:])
+            hour, minute = int(digits[:-2]), int(digits[-2:])
     if minute >= 60:
         raise Page1Error(f"时间“{token}”的分钟数无效")
     if hour > 24 or (hour == 24 and (minute != 0 or not is_end)):
@@ -162,8 +161,9 @@ def parse_schedule(text: Any) -> tuple[Interval, ...]:
             raise Page1Error(f"无法识别“{between.strip()}”；时间段请用空格、逗号或分号分隔")
         if intervals and not between:
             raise Page1Error("相邻的工作时间段之间请用空格、逗号或分号分隔")
-        start = _parse_clock(match.group("start"), is_end=False)
-        end = _parse_clock(match.group("end"), is_end=True)
+        compact = match.group("compact")
+        start = _parse_clock(compact[:4] if compact else match.group("start"), is_end=False)
+        end = _parse_clock(compact[4:] if compact else match.group("end"), is_end=True)
         if start == end:
             raise Page1Error(f"时间段“{match.group(0)}”的开始与结束时间相同，不能为零时长")
         if end > start:

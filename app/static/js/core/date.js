@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { state } from './store.js';
 
 export function slotLabel(slot) {
@@ -18,5 +19,5 @@ export function daysInMonth(year, month) {
 }
 
 export function weekdayOf(day) {
-  return WEEKDAYS[new Date(Date.UTC(state.data.year, state.data.month - 1, day)).getUTCDay()];
+  return tr(WEEKDAYS,['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])[new Date(Date.UTC(state.data.year, state.data.month - 1, day)).getUTCDay()];
 }

@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n.js';
 /* A pointer gesture changes selection only. Edits use the same commands
    from the toolbar, keys and context menu. */
 import { $, $$, showToast } from '../core/dom.js';
@@ -6,6 +7,7 @@ import { slotLabel } from '../core/date.js';
 import { gridCellAt, focusGridCell, guideCell } from '../views/grid.js';
 import { selected, rect, extend, complete, width, height } from '../domain/range.js';
 import { applyAction, copyCells, pasteCells, fillHandle, clipboardSource, cancelClipboard } from './grid-actions.js';
+import { renderSelection } from '../views/inspector.js';
 import { bindMenu } from './grid-menu.js';
 
 const point = td => ({d:Number(td.dataset.day), s:Number(td.dataset.slot)});
@@ -18,7 +20,6 @@ export function bindGridInput() {
   const status = $('#selection-info');
   const handle = document.createElement('span');
   handle.id = 'fill-handle';
-  handle.title = '拖动以重复填充工时';
   let person, period, ranges = [], keys = new Set(), anchor, tip, drag, frame;
   const menu = bindMenu(run, () => focusGridCell(current(),false));
 
@@ -33,8 +34,8 @@ export function bindGridInput() {
     clipInfo.hidden = !item;
     if (item) {
       clipInfo.dataset.mode = item.cut ? 'cut' : 'copy';
-      clipInfo.textContent = (item.cut ? '待剪切' : '已复制')+' · '+item.person.sheet+' · '+
-        height(item.range)+' 行 × '+width(item.range)+' 列 · Esc 取消';
+      clipInfo.textContent = (item.cut ? tr('待剪切', 'Cut pending') : tr('已复制', 'Copied'))+' · '+item.person.sheet+' · '+
+        height(item.range)+tr(' 行 × ',' rows × ')+width(item.range)+tr(' 列 · Esc 取消',' columns · Esc to cancel');
       clipInfo.title = clipInfo.textContent;
     }
     outline.hidden = !item || item.person !== person;
@@ -58,23 +59,64 @@ export function bindGridInput() {
   function pointAt(p) { return gridCellAt(p.d,p.s); }
   function label() {
     if (!ranges.length) return '';
-    if (ranges.length > 1) return ranges.length+' 个区域';
+    if (ranges.length > 1) return ranges.length+tr(' 个区域',' areas');
     const r = ranges[0];
-    return r.top+(r.bottom === r.top ? '' : '–'+r.bottom)+' 日 · '+slotLabel(r.left)+'–'+slotLabel(r.right+1);
+    return tr('',r.top === r.bottom ? 'Day ' : 'Days ')+r.top+(r.bottom === r.top ? '' : '–'+r.bottom)+tr(' 日 · ',' · ')+slotLabel(r.left)+'–'+slotLabel(r.right+1);
+  }
+  function openMenu(x,y) {
+    if (!keys.size) return;
+    // Bounds come from the union of in-service cells, even for header selections.
+    let top = 32, bottom = 0, left = 48, right = 0;
+    for (const k of keys) {
+      const d = Math.floor(k/48), s = k%48;
+      top = Math.min(top,d);
+      bottom = Math.max(bottom,d);
+      left = Math.min(left,s);
+      right = Math.max(right,s);
+    }
+    const start = table.tBodies[0].rows[top-1].cells[left+1].getBoundingClientRect();
+    const end = table.tBodies[0].rows[bottom-1].cells[right+1].getBoundingClientRect();
+    const summary = ranges.length === 1 && top === bottom && width(ranges[0]) !== 48
+      ? tr(top+' 日 · ', 'Day '+top+' · ')+slotLabel(left)+'–'+slotLabel(right+1)
+      : (ranges.length > 1 ? label() : top === bottom ? tr(top+' 日','Day '+top) : tr(top+'–'+bottom+' 日', 'Days '+top+'–'+bottom)) +
+        ' · ' + keys.size + tr(' 格', ' cells');
+    menu.open(x, y, {
+      summary, hours:keys.size/2, copyable:ranges.length === 1 && complete(person,ranges[0]),
+      bounds:{top:start.top, left:start.left, bottom:end.bottom, right:end.right}
+    });
   }
   function stats() {
+    handle.title = tr('拖动以重复填充工时','Drag to repeat hours');
     status.hidden = !keys.size;
     $('.legend').hidden = !!keys.size;
-    if (!keys.size) return;
     let work = 0, overtime = 0;
     for (const key of keys) {
       const mark = person.marks[Math.floor(key/48)-1][key%48];
       if (mark !== '0') work++;
       if (mark === 'X') overtime++;
     }
-    status.textContent = label()+'  ·  '+keys.size+' 格  ·  工作 '+work/2+'h  加班 '+overtime/2+'h  休息 '+(keys.size-work)/2+'h';
+    renderSelection(keys,ranges,work,overtime);
+    if (!keys.size) return;
+    status.textContent = label()+'  ·  '+keys.size+tr(' 格  ·  工作 ',keys.size === 1 ? ' cell  ·  Work ' : ' cells  ·  Work ')+work/2+tr('h  加班 ','h  OT ')+overtime/2+tr('h  休息 ','h  Rest ')+(keys.size-work)/2+'h';
   }
+  // A deliberate jump must not leave an unrelated edit target active.
+  // Restore it on return only if the user did not start a new selection.
+  let suspended;
+  table.addEventListener('reviewjump', () => {
+    if (!keys.size) return;
+    const saved = { ranges, anchor, tip };
+    reset();
+    suspended = saved;
+  });
+  table.addEventListener('reviewclose', () => {
+    if (!suspended) return;
+    anchor = suspended.anchor;
+    tip = suspended.tip;
+    select(suspended.ranges);
+    focusGridCell(current(),true);
+  });
   function select(next, preview = false) {
+    suspended = null;
     const nextKeys = selected(person,next);
     ranges = nextKeys.size ? next : [];
     handle.remove();
@@ -126,7 +168,7 @@ export function bindGridInput() {
       person = crew();
       period = table.dataset.month;
       reset();
-    } else select(ranges);
+    } else if (!suspended) select(ranges);
     drawClipboard();
   });
   function choose(p, shift=false, add=false) {
@@ -199,7 +241,7 @@ export function bindGridInput() {
       if (![...hit].every(k => keys.has(k))) byHeader(r,false,false);
     }
     else if (!keys.has(keyOf(point(td)))) choose(point(td));
-    if (keys.size) menu.open(e.clientX,e.clientY,label());
+    openMenu(e.clientX,e.clientY);
   });
   function track() {
     if (!drag) return;
@@ -300,7 +342,7 @@ export function bindGridInput() {
   grid.addEventListener('focusout',() => guideCell(null));
 
   function editing(e) {
-    return !state.data || e.target.closest('input,textarea,select,[contenteditable]') || $('dialog[open]');
+    return !state.data || $('#app').inert || e.target.closest('input,textarea,select,[contenteditable]') || $('dialog[open]');
   }
   for (const name of ['copy','cut','paste']) {
     document.addEventListener(name,e => {
@@ -314,7 +356,7 @@ export function bindGridInput() {
     });
   }
   document.addEventListener('keydown',e => {
-    if (e.defaultPrevented || e.altKey || e.isComposing || editing(e)) return;
+    if (e.defaultPrevented || $('#more[open]') || e.altKey || e.isComposing || editing(e)) return;
     const k = e.key.toLowerCase(), td = e.target.closest('td.cell');
     if (k === 'escape') {
       if (drag) finish(e);
@@ -322,7 +364,7 @@ export function bindGridInput() {
         e.preventDefault();
         cancelClipboard();
         drawClipboard();
-        showToast('已取消复制或剪切','',900);
+        showToast(tr('已取消复制或剪切', 'Clipboard cancelled'),'',900);
         return;
       }
       if (!keys.size) return;
@@ -349,7 +391,7 @@ export function bindGridInput() {
     if (!keys.size) return;
     if (e.shiftKey && k === 'f10') {
       const r = current().getBoundingClientRect();
-      menu.open(r.left,r.bottom,label());
+      openMenu(r.left,r.bottom);
     } else if (['v','x','b','backspace','delete'].includes(k)) {
       const advance = ranges.length === 1 && single(ranges[0]) && k.length === 1;
       run(k === 'v' ? 'V' : k === 'x' ? 'X' : '0');

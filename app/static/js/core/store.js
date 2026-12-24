@@ -2,11 +2,15 @@
    /api/analyze response can never be shown against newer data. */
 export const state = {
   data: null,
+  vesselId: null,
   selected: 0,
   dirty: false,
   exportedAt: null,
   editVersion: 0,
   analyzing: false,
+  pendingCrew: new Set(),
+  checkedCrew: [],
+  showProgress: false,
   analysis: null,
   analysisError: null,
   lastAnalyzeAt: null,
