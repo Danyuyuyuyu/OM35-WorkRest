@@ -2,7 +2,8 @@
    feature/view modules so this file reads as a map of user interactions. */
 import { $ } from './core/dom.js';
 import { state } from './core/store.js';
-import { commitEdit, scheduleAnalyze } from './analysis.js';
+import { updateShip } from './core/actions.js';
+import { scheduleAnalyze } from './analysis.js';
 import { renderReasons, setReasonsFilter } from './views/reasons.js';
 import { selectCrew } from './views/refresh.js';
 import { onMonthChange, onClearHours } from './features/dataset.js';
@@ -20,9 +21,11 @@ export function bindEvents() {
   for (const field of ['name', 'imo', 'flag', 'updated']) {
     $('#ship-' + field).addEventListener('input', e => {
       if (!state.data) return;
-      state.data.ship[field] = e.target.value;
+      if (!updateShip(field, e.target.value)) {
+        e.target.value = state.data.ship[field];
+        return;
+      }
       if (field === 'name') $('#ship-label').textContent = e.target.value || '填写船名';
-      commitEdit();
     });
   }
   $('#year').addEventListener('change', onMonthChange);

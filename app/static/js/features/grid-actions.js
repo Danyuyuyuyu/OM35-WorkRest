@@ -1,9 +1,8 @@
 import { showToast } from '../core/dom.js';
 import { state, crew, boot } from '../core/store.js';
-import { rememberMarks, restoreMarks } from '../core/history.js';
 import { selected, matrix, complete, parseCells, pasteRanges } from '../domain/range.js';
 import { matchPage1Rows, parsePage1Schedule, currentPage1Rows } from '../domain/page1.js';
-import { commitEdit } from '../analysis.js';
+import { updateRecords, undoOrRedo } from '../core/actions.js';
 
 // Commit once, including optional daily notes, regardless of selection size.
 function change(ranges, value, note, onlyEmpty = false) {
@@ -29,21 +28,19 @@ function change(ranges, value, note, onlyEmpty = false) {
   }
   if (marks.every((row,i) => row === c.marks[i]) &&
       [...days].every(d => remarks[d] === c.remarks?.[d])) return;
-  rememberMarks(c);
-  Object.assign(c, { marks, remarks });
-  commitEdit({ full: true });
+  updateRecords(new Map([[c, { marks, remarks }]]));
 }
 
 export function applyAction(name, ranges, syncNote, text) {
   if (name === 'undo' || name === 'redo') {
-    if (restoreMarks(crew(),name)) commitEdit({ full:true });
+    undoOrRedo(name);
   } else if (name === 'note') {
     change(ranges,null,text);
   } else if (name === 'sea' || name === 'port') {
     const match = matchPage1Rows(currentPage1Rows(state.data,boot.page1),[crew()]);
     const row = match.matched[0]?.row;
     if (!row) throw Error('排班模板中没有匹配的职位，请先核对职位。');
-    const schedule = parsePage1Schedule(row[name]);
+    const schedule = parsePage1Schedule(row[name], boot.input);
     if (!schedule.ok) throw Error(schedule.error);
     const note = name === 'sea' ? 'AT SEA' : 'IN PORT';
     change(ranges, (d,s,old) => old === 'X' ? 'X' : schedule.slots.has(s) ? 'V' : '0',
@@ -126,9 +123,8 @@ export async function pasteCells(ranges, stillCurrent, text) {
   if (!same || moving) cancelClipboard();
   const changed = [...updates.keys()].filter(p => updates.get(p).some((row,i) => row !== p.marks[i]));
   if (changed.length) {
-    rememberMarks(...updates.keys());
-    for (const p of changed) p.marks = updates.get(p);
-    commitEdit({full:true});
+    const changes = new Map([...updates].map(([person, marks]) => [person, { marks }]));
+    if (!updateRecords(changes, { linked: true })) return;
   }
   return targets;
 }

@@ -27,9 +27,10 @@ export function canRestore(person, direction) {
   return !!step && [...step.keys()].every(p => history(p)[direction].at(-1) === step);
 }
 
-export function restoreMarks(person, direction) {
+export function restoreMarks(person, direction, accept) {
   if (!canRestore(person, direction)) return false;
   const step = history(person)[direction].at(-1);
+  if (!accept(step)) return false;
   const opposite = direction === 'undo' ? 'redo' : 'undo';
   for (const [p,previous] of step) {
     const h = history(p);

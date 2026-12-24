@@ -6,20 +6,7 @@ import { analyzeSnapshot } from './core/api.js';
 import { invalidateAnalysis, visibleViolations } from './analysis-state.js';
 import { renderAll, refreshAnalysisUI, selectCrew } from './views/refresh.js';
 
-import { queueSave } from './features/drafts.js';
-
 let analyzeTimer = null;
-
-/* All synchronous data mutations commit here. A stroke invalidates the
-   result once, then waits for pointer release before starting the timer. */
-export function commitEdit({ full = false, dirty = true, autoPick = false, hold = false } = {}) {
-  queueSave(hold);
-  state.dirty = dirty;
-  state.exportedAt = null;
-  state.editVersion += 1;
-  state.autoPick = autoPick;
-  scheduleAnalyze(hold ? null : full ? 30 : 260, full);
-}
 
 export function scheduleAnalyze(delay = 260, full = false) {
   if (!state.data) return;

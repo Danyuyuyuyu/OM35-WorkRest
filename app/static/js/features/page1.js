@@ -2,14 +2,13 @@
    for prefilling V/X; saving it never edits any crew marks. */
 import { $, $$, esc, showToast } from '../core/dom.js';
 import { state, boot, crew } from '../core/store.js';
-import { rememberMarks } from '../core/history.js';
 import { daysInMonth, inService } from '../core/date.js';
 import {
-  parsePage1Schedule, formatPage1Hours, currentPage1Rows, defaultPage1,
+  parsePage1Schedule, formatPage1Hours, currentPage1Rows,
   matchPage1Rows, crewUnmatchedLabel
 } from '../domain/page1.js';
 import { hasAnyMarks, hasAnyRemarks } from '../domain/roster.js';
-import { commitEdit } from '../analysis.js';
+import { updateRecords } from '../core/actions.js';
 
 let page1Draft = null;
 
@@ -33,7 +32,7 @@ function updatePage1RowTotals(i) {
   if (!cell) return;
   const parts = ['sea', 'port'].map(function (col) {
     const input = page1Input(i, col);
-    const parsed = parsePage1Schedule(input ? input.value : '');
+    const parsed = parsePage1Schedule(input ? input.value : '', boot.input);
     const label = col === 'sea' ? '海' : '港';
     if (!parsed.ok) return '<span class="p1-total-line is-bad">' + label + '：时间有误</span>';
     return '<span class="p1-total-line"><span class="p1-total-col">' + label + '</span> 工 <b>' + esc(formatPage1Hours(parsed.work)) + 'h</b> / 休 <b>' + esc(formatPage1Hours(parsed.rest)) + 'h</b></span>';
@@ -41,7 +40,7 @@ function updatePage1RowTotals(i) {
   cell.innerHTML = parts.join('');
 }
 function page1InvalidCount() {
-  return $$('#page1-rows input.p1-input').filter(function (inp) { return !parsePage1Schedule(inp.value).ok; }).length;
+  return $$('#page1-rows input.p1-input').filter(function (inp) { return !parsePage1Schedule(inp.value, boot.input).ok; }).length;
 }
 function updatePage1ErrorSummary() {
   const box = $('#page1-error');
@@ -65,7 +64,7 @@ export function updatePage1Field(input) {
   const col = input.dataset.col;
   if (!Number.isInteger(i) || !page1Draft.rows[i] || (col !== 'sea' && col !== 'port')) return;
   page1Draft.rows[i][col] = input.value;
-  const parsed = parsePage1Schedule(input.value);
+  const parsed = parsePage1Schedule(input.value, boot.input);
   const err = page1ErrorEl(i, col);
   if (err) { err.textContent = parsed.ok ? '' : parsed.error; err.hidden = parsed.ok; }
   input.classList.toggle('is-invalid', !parsed.ok);
@@ -79,8 +78,8 @@ function page1ValidateDraft() {
   const rows = page1Draft.rows.map(function (base, i) {
     const seaInput = page1Input(i, 'sea');
     const portInput = page1Input(i, 'port');
-    const seaParsed = parsePage1Schedule(seaInput ? seaInput.value : '');
-    const portParsed = parsePage1Schedule(portInput ? portInput.value : '');
+    const seaParsed = parsePage1Schedule(seaInput ? seaInput.value : '', boot.input);
+    const portParsed = parsePage1Schedule(portInput ? portInput.value : '', boot.input);
     [['sea', seaParsed, seaInput], ['port', portParsed, portInput]].forEach(function (item) {
       const col = item[0], parsed = item[1], input = item[2];
       const err = page1ErrorEl(i, col);
@@ -126,14 +125,13 @@ export function savePage1Settings() {
   if (!state.data || !page1Draft) return;
   const v = page1ValidateDraft();
   if (!v.ok) { page1FocusFirstError(v); return; }
-  state.data.page1 = page1CanonicalRows(v);
+  if (!updateRecords(new Map(), { page1: page1CanonicalRows(v) })) return;
   const dlg = $('#page1-dialog');
   if (dlg && dlg.open) dlg.close();
-  commitEdit({ full: true });
   showToast('PAGE 1 排班已保存；未修改任何人员的 V/X 与备注。', 'ok', 3800);
 }
 export function resetPage1Draft() {
-  page1Draft = { rows: defaultPage1(boot && boot.page1) };
+  page1Draft = { rows: currentPage1Rows(null, boot.page1) };
   renderPage1Rows();
   const wrap = $('#page1-table-wrap');
   if (wrap) wrap.scrollTop = 0;
@@ -170,6 +168,7 @@ export function prefillFromPage1(scope) {
     if (!window.confirm(message)) return;
   }
   const dim = daysInMonth();
+  const changes = new Map();
   matched.forEach(function (m) {
     const parsed = col === 'port' ? m.row.portParsed : m.row.seaParsed;
     const row = Array.from({ length: 48 }, (_, slot) => parsed.slots.has(slot) ? 'V' : '0').join('');
@@ -177,13 +176,11 @@ export function prefillFromPage1(scope) {
     const filled = Array.from({ length: dim }, (_, i) => Array.from(row, (ch, slot) =>
       inService(m.crew,i+1,slot) && marks[i]?.[slot] !== 'X' ? ch : marks[i]?.[slot] || '0').join(''));
     if (filled.every((value, i) => value === marks[i])) return;
-    rememberMarks(m.crew);
-    m.crew.marks = filled;
+    changes.set(m.crew, { marks: filled });
   });
-  state.data.page1 = page1CanonicalRows(v);
+  if (!updateRecords(changes, { page1: page1CanonicalRows(v) })) return;
   const dlg = $('#page1-dialog');
   if (dlg && dlg.open) dlg.close();
-  commitEdit({ full: true });
   const unmatchedNote = unmatched.length ? '；未匹配已跳过：' + unmatched.map(crewUnmatchedLabel).join('、') : '';
   const abNote = match.viaAb ? '；通用 AB 暂按 AB1 排班预填，可把职位改为 AB1/AB2/AB3 或在个人记录中改班。' : '';
   showToast('已按' + colLabel + '排班预填 ' + matched.length + ' 名人员的工作。已保留加班 X，空白计为休息，排班设置已保存' + unmatchedNote + abNote + '。', (unmatched.length || match.viaAb) ? '' : 'ok', (unmatched.length || match.viaAb) ? 9500 : 4600);

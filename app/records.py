@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.constants import CREW_FIELDS, EVENT_FIELDS, MAX_CREW, MAX_EVENTS, MAX_REMARK, SHIP_FIELDS
 from app.page1 import Page1Error, normalize_page1
 
 SLOTS_PER_DAY = 48
@@ -99,14 +100,14 @@ def normalize_ship(raw: Any) -> dict[str, str]:
             raise ValidationError("排班表更新日期必须是有效的 YYYY-MM-DD 日期") from None
     return {
         "updated": updated,
-        "name": _clean_text(raw.get("name", ""), "船名", 60, allow_empty=True),
-        "imo": _clean_text(raw.get("imo", ""), "IMO 编号", 24, allow_empty=True),
-        "flag": _clean_text(raw.get("flag", ""), "船旗", 40, allow_empty=True),
+        "name": _clean_text(raw.get("name", ""), "船名", SHIP_FIELDS["name"], allow_empty=True),
+        "imo": _clean_text(raw.get("imo", ""), "IMO 编号", SHIP_FIELDS["imo"], allow_empty=True),
+        "flag": _clean_text(raw.get("flag", ""), "船旗", SHIP_FIELDS["flag"], allow_empty=True),
     }
 
 
 def _normalise_sheet(raw: Any, label: str) -> str:
-    name = _clean_text(raw, f"{label}的工作表名", 31)
+    name = _clean_text(raw, f"{label}的工作表名", CREW_FIELDS["sheet"])
     if SHEET_INVALID.search(name):
         raise ValidationError(f"{label}的工作表名不能包含 : \\ / ? * [ ] 等字符")
     if name.startswith("'") or name.endswith("'"):
@@ -173,7 +174,7 @@ def _normalise_remarks(raw: Any, label: str, dim: int) -> dict[str, str]:
             continue
         if value is None:
             continue
-        text = _clean_text(value, f"{label} 第 {day} 日备注", 500, allow_empty=True)
+        text = _clean_text(value, f"{label} 第 {day} 日备注", MAX_REMARK, allow_empty=True)
         if text:
             result[str(day)] = text
     return dict(sorted(result.items(), key=lambda item: int(item[0])))
@@ -200,8 +201,8 @@ def _event_time(value: Any, label: str) -> str:
 
 
 def _events(raw: Any, label: str, dim: int) -> list[dict]:
-    if not isinstance(raw, list) or len(raw) > 100:
-        raise ValidationError(f"{label}的事件应为列表，每月最多 100 条")
+    if not isinstance(raw, list) or len(raw) > MAX_EVENTS:
+        raise ValidationError(f"{label}的事件应为列表，每月最多 {MAX_EVENTS} 条")
     result = []
     for i, item in enumerate(raw):
         title = f"{label}第 {i+1} 条事件"
@@ -216,7 +217,7 @@ def _events(raw: Any, label: str, dim: int) -> list[dict]:
             raise ValidationError(title + "需成对填写补休起止时间，且结束晚于开始")
         event = dict(type=item["type"], day=day, startSlot=start, endSlot=end,
                      restStart=rest_start, restEnd=rest_end)
-        for key, size in (("detail", 200), ("basis", 150), ("reviewer", 40), ("conclusion", 150)):
+        for key, size in EVENT_FIELDS.items():
             event[key] = _clean_text(item.get(key), title, size, allow_empty=key != "detail")
         result.append(event)
     return result
@@ -228,8 +229,8 @@ def normalize_crew(raw: Any, index: int, dim: int) -> dict[str, Any]:
         raise ValidationError(f"{label}的数据格式不正确")
     sheet = _normalise_sheet(raw.get("sheet", ""), label)
     label = f"第 {index + 1} 位人员（{sheet}）"
-    rank = _clean_text(raw.get("rank", ""), f"{label}的职位", 24)
-    name = _clean_text(raw.get("name", ""), f"{label}的姓名", 40)
+    rank = _clean_text(raw.get("rank", ""), f"{label}的职位", CREW_FIELDS["rank"])
+    name = _clean_text(raw.get("name", ""), f"{label}的姓名", CREW_FIELDS["name"])
     watchkeeper = _normalise_watchkeeper(
         raw.get("watchkeeper", False), f"{label}的 WatchKeeper 标记"
     )
@@ -239,7 +240,7 @@ def normalize_crew(raw: Any, index: int, dim: int) -> dict[str, Any]:
     end_slot = _as_int(raw.get("endSlot", 48), f"{label}的截止时刻", 1, 48)
     if start == end and start_slot >= end_slot:
         raise ValidationError(f"{label}的截止时刻必须晚于起始时刻")
-    crew_id = _clean_text(raw.get("crewId", ""), f"{label}的船员编号", 40, allow_empty=True)
+    crew_id = _clean_text(raw.get("crewId", ""), f"{label}的船员编号", CREW_FIELDS["crewId"], allow_empty=True)
     marks = _normalise_marks(raw.get("marks"), label, dim)
     remarks = _normalise_remarks(raw.get("remarks"), label, dim)
     return {
@@ -278,8 +279,8 @@ def normalize_state(raw: Any) -> dict[str, Any]:
         raise ValidationError("人员列表格式不正确")
     if not crew_raw:
         raise ValidationError("至少需要 1 名人员")
-    if len(crew_raw) > 80:
-        raise ValidationError("人员数量不能超过 80 人")
+    if len(crew_raw) > MAX_CREW:
+        raise ValidationError(f"人员数量不能超过 {MAX_CREW} 人")
     crew: list[dict[str, Any]] = []
     seen: dict[str, str] = {}
     identifiers = set()

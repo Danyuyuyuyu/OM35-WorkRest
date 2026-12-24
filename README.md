@@ -1,6 +1,6 @@
 # OM 35 工时与休息检查程序
 
-**版本** 2.6.1 · **构建日期** 2026-12-24 · **平台** Windows 10/11 x64（离线免安装）
+**版本** 2.7.0 · **构建日期** 2026-12-24 · **平台** Windows 10/11 x64（离线免安装）
 
 本版支持逐人设置本月在船起止时刻、跨月检查 R1–R5、编辑 PAGE 1 排班及导出 Excel。旧草稿缺少起止字段时，按整月打开，请先核实换班人员。
 
@@ -8,7 +8,7 @@
 
 ## 1. 立即使用（Windows 免安装版）
 
-发布包：`dist/OM35-WorkRest-Windows-x64.zip`（已随 v2.6.1 源码重新打包，校验值见同目录 `.sha256` 文件；源码仓库内另有全部源码与测试）。该包尚未在真实 Windows 11 实机做端到端验证，详见第 7 节。
+发布包：`dist/OM35-WorkRest-Windows-x64.zip`（已随 v2.7.0 源码重新打包，校验值见同目录 `.sha256` 文件；源码仓库内另有全部源码与测试）。该包尚未在真实 Windows 11 实机做端到端验证，详见第 7 节。
 
 > 从旧版升级时，先导出已填写的工时并运行旧目录的 `Stop-OM35.bat`，再将新版解压到新目录。若旧服务还在运行，启动器可能会重新打开旧版。船上电脑只需要完整的 ZIP 和本机 Edge，无需联网安装组件。
 
@@ -19,7 +19,7 @@
 
 运行要求与说明：
 
-- **不需要安装、不需要管理员权限、不需要联网**；不需要安装 Python 或任何依赖。程序自带 Python 3.12.10 嵌入式运行库（导出只使用 Python 标准库 `zipfile` 与 XML 解析，不再用 openpyxl 重存工作簿；运行时中仍保留原依赖）。
+- **不需要安装、不需要管理员权限、不需要联网**；不需要安装 Python 或任何依赖。程序自带 Python 3.12.10 嵌入式运行库（导出只使用 Python 标准库 `zipfile` 与 XML 解析，不再用 openpyxl 重存工作簿，发布包不含开发依赖）。
 - 船上有 **Microsoft Excel** 即可打开导出的 `.xlsx`；程序本身不调用 Excel，也不用宏。
 - 目标系统为 **64 位 Windows 10/11**（本包按 Win11 x64 准备，不支持 32 位系统 / Windows 7）。系统浏览器为 Edge / Chrome 等现代浏览器。
 - 第一次运行可能弹出 Windows SmartScreen“已保护你的电脑”，这是因为内嵌的 Python 运行库未做商业代码签名。点“更多信息 → 仍要运行”即可；程序不联网、不上传任何数据。若公司电脑有软件白名单策略，请让 IT 放行该文件夹或改用源码方式运行。
@@ -68,6 +68,8 @@
 ### 本机草稿与显示设置
 
 - 主窗口会在编辑后自动保存。船舶资料、船员、工时、已提交的事件与备注与 PAGE 1 排班写入 `%LOCALAPPDATA%\OM35-WorkRest\drafts.sqlite3`。每个 Windows 账户每年月一份，适用于一艘船。修改船名会更新该月同一份记录。重新启动打开最后写入的月份，选中保存时的船员。
+- 读取旧草稿时只在内存转换，编辑并保存后才更新格式。遇到高于当前支持版本的草稿时会停止读取或覆盖，请升级程序后再打开。
+- 每月数据和保存请求合计最多 8 MiB。大量长备注、事件说明可能达到上限。若程序提示容量超限，本次修改不会生效，请缩短文本后再试。
 - 关闭前确认左下角显示“已保存到本机”。写入前断电可能丢失最后一次修改。若提示未保存，请点击重试。若同月有其他窗口先保存，当前窗口会保留编辑并拒绝覆盖，请先导出当前记录再刷新。弹窗内未提交的内容、撤销历史不会保存。
 - 草稿未加密。共用同一账户的人可以查看记录。同机本地服务没有用户登录验证，请在受信任的电脑上运行。备份时先停止程序，再复制整个草稿目录。清理前先导出并备份，删除该目录将移除所有月份。请继续导出 Excel 留档，本版无法导入已有 Excel。
 - 切换年月前先保存当前修改。已有草稿会恢复该月记录，新月份沿用船舶、人员和排班模板，工时与备注为空。
@@ -186,10 +188,18 @@ R1 保留逐半小时的保守预警。R3、R4 以休息后复工为起点，只
 ```
 app/
   constants.py        # R1–R5 规则/限值、职位、月份/星期等共享常量
+  services.py         # 启动数据、输入约定、跨月检查和导出编排
+  migrations.py       # 草稿版本检查和旧格式转换
   records.py          # 输入校验、样例、网格和事件模型
   checker.py          # R1–R5 滚动窗口/完整休息段检查（唯一判定源）
   page1.py            # PAGE 1 排班规范解析/校验、默认 20 行排班与工时换算
-  workbook.py         # 以模板做 OOXML 零件级替换生成 xlsx（stdlib zipfile/ElementTree）
+  workbook/           # 对外保留 build_workbook、export_filename、sanitized_template
+    builder.py        # 组装工作簿和生成文件名
+    package.py        # ZIP、XML、单元格、关系文件
+    template.py       # 模板读取和校验
+    sanitize.py       # 模板脱敏
+    page1.py          # 写入首页
+    crew_sheet.py     # 写入人员页和公式
   server.py           # 本地 HTTP 服务、JSON API、静态文件白名单、导出下载
   drafts.py           # SQLite 按月存储、版本检查和读取
   stop.py             # Stop-OM35.bat 调用的本地停止脚本
@@ -208,6 +218,7 @@ app/
       rulebook.js     # 规则说明弹窗（R1–R5 动态限值与口径文案）
       core/
         dom.js        # $ / $$、转义、toast、fatal、reduced-motion 辅助
+        actions.js    # 检查容量、应用编辑、切换月份、联动历史和保存
         store.js      # 单一内存 state 与 boot 数据
         history.js    # 按人员记录工时、备注和事件的撤销与重做，仅保留在内存
         date.js       # 当月天数 / 星期辅助
@@ -228,6 +239,9 @@ reference/
 tests/
   frontend.cjs        # Edge 离线交互与多尺寸回归，仅开发时使用
   grid-selection.cjs  # 选区、快捷键、剪贴板和填充
+  fixtures/input.json # Python 和浏览器共用的输入样例
+  test_services.py    # 验证次数、示例隔离、输入规则和容量
+  test_migrations.py  # 旧版升级与新版防覆盖
   test_records.py     # 空白休息、升级、事件和导出校验
   test_continuity.py  # 在船时段、跨月和脱敏
   test_checker.py     # R1–R5 阈值、窗口边界、完整段/间隔、聚合、校验等
@@ -241,11 +255,11 @@ tools/
 docs/screenshots/         # 旧版实际运行界面截图（无头 Edge，样例数据）
 ```
 
-前端通过 `/js/app.js` 直接加载 30 个原生 ES 模块。全局样式和 5 份分区样式表通过本地链接加载。增删模块或样式时，同步调整 `app/server.py` 中的 `JS_MODULES`、`CSS_FILES` 和对应的导入或链接。服务端仅提供白名单内的文件，测试会对比实际清单并检查响应类型。
+前端通过 `/js/app.js` 直接加载 31 个原生 ES 模块。全局样式和 5 份分区样式表通过本地链接加载。增删模块或样式时，同步调整 `app/server.py` 中的 `JS_MODULES`、`CSS_FILES` 和对应的导入或链接。服务端仅提供白名单内的文件，测试会对比实际清单并检查响应类型。
 
-每次编辑通过 `commitEdit` 使旧结论失效并阻止导出。框选不改工时。一次批量修改只记录一个快照，提交后启动防抖检查。请求与编辑版本共同控制结果是否有效。同月切换人员复用网格和名单节点。
+每次编辑由 `core/actions.js` 统一处理，通过 `commitEdit` 使旧结论失效并阻止导出。框选不改工时。一次批量修改只记录一个快照，提交后启动防抖检查。请求与编辑版本共同控制结果是否有效。同月切换人员复用网格和名单节点。
 
-运行环境（开发/测试）：Python 3.12、openpyxl 3.1.5（仅在测试中读回导出件做断言）、Pillow 12.3.0。生产导出 `workbook.py` 与排班解析 `page1.py` 只用标准库；PAGE 1 默认值由 `page1.py` 读取模板生成（测试校验）。Windows 包内 `runtime/` 为 Python 3.12.10 embeddable + 同样的依赖。
+运行环境（开发/测试）：Python 3.12、openpyxl 3.1.5（仅在测试中读回导出件做断言）、Pillow 12.3.0。生产导出 `workbook/` 与排班解析 `page1.py` 只用标准库；PAGE 1 默认值由 `page1.py` 读取模板生成（测试校验）。Windows 包内 `runtime/` 为 Python 3.12.10 embeddable，开发依赖仅用于测试和维护脚本。
 
 ---
 
@@ -277,10 +291,10 @@ node tests/frontend.cjs
 python3 tools/build_windows_zip.py
 ```
 
-当前 v2.6.1 发布包已由该脚本按最终源码重新生成；**尚未在真实 Windows 11 实机验证**。Windows 运行库的准备（仅维护者需要）：
+当前 v2.7.0 发布包已由该脚本按最终源码重新生成；**尚未在真实 Windows 11 实机验证**。Windows 运行库的准备（仅维护者需要）：
 1. Python 3.12.10 embeddable（`python-3.12.10-embed-amd64.zip`）解压到 `build/win/stage/OM35-WorkRest/runtime/`；
-2. 将 `openpyxl` 3.1.5、`et_xmlfile` 与 Pillow 12.3.0 的 Windows cp312 win_amd64 wheel 安装/解压到 `runtime/Lib/site-packages/`（v2.1 的 `workbook.py`/`page1.py` 不依赖它们，但测试/旧维护脚本仍可用）；
-3. 确认 `runtime/sqlite3.dll`、`runtime/_sqlite3.pyd`、`runtime/vcruntime140.dll`、`_imaging*.pyd` 存在；打包脚本会写 `python312._pth`（包含 `Lib\site-packages` 与 `import site`）。
+2. 保留官方嵌入包中的 DLL 和扩展模块，包括 `sqlite3.dll`、`_sqlite3.pyd`、`_elementtree.pyd`、`pyexpat.pyd` 和 `vcruntime140.dll`。
+3. 打包脚本跳过 `site-packages`，将发布目录内的 `python312._pth` 设为仅加载 `python312.zip` 和运行库目录。无需向运行库安装 openpyxl、et_xmlfile 或 Pillow。
 
 发布前建议在 Windows 11 x64 实机上验证：解压 → `Start-OM35.bat` → 浏览器自动打开 → 载入示例 → 查看 R1–R5 与原因 → 编辑/保存 PAGE 1、预填当前人员 → 导出 → Excel 打开公式/版式 → `Stop-OM35.bat`。本机（macOS）已完成的验证见 9.1。
 
@@ -288,7 +302,7 @@ python3 tools/build_windows_zip.py
 
 - 开发时可运行 `python3 tools/sync_excel_format.py 原件.xlsx build/template-native.xlsx`。只适用于已核验的 12 月 OM35 工作簿结构，需 openpyxl 只读展开共享公式。工具对照现有模板检查固定文字和 131 个公式，筛除个人资料，保留原生页眉、表头和条件格式。替换母版前须核对三页内容和脱敏结果。
 
-- 更换表格版式：替换 `app/assets/template.xlsx` 时必须保持 `PAGE 1`、空白 `MASTER`、`PAGE 3` 的严格顺序与数量（其它工作表名单会被 `_read_template` 拒绝）。`MASTER` 是唯一人员母版，须保留 131 条公式、375 条条件格式及其 `dxf`、`C8:AX39` 网格的居中/四边细边框样式（`s=154`）、保护、合并单元格、列宽/行高、打印与绘图，并清空人员可变格与公式缓存值；`PAGE 1` 保留 20 行固定岗位排班列，`PAGE 3` 原样保留。同步检查 `app/page1.py`、`app/workbook.py` 的页签名、单元格映射与克隆逻辑，并更新 `tests/test_workbook.py` 的模板哈希与结构断言。
+- 更换表格版式：替换 `app/assets/template.xlsx` 时必须保持 `PAGE 1`、空白 `MASTER`、`PAGE 3` 的严格顺序与数量（其它工作表名单会被 `_read_template` 拒绝）。`MASTER` 是唯一人员母版，须保留 131 条公式、375 条条件格式及其 `dxf`、`C8:AX39` 网格的居中/四边细边框样式（`s=154`）、保护、合并单元格、列宽/行高、打印与绘图，并清空人员可变格与公式缓存值；`PAGE 1` 保留 20 行固定岗位排班列，`PAGE 3` 原样保留。同步检查 `app/page1.py`、`app/workbook/` 的页签名、单元格映射与克隆逻辑，并更新 `tests/test_workbook.py` 的模板哈希与结构断言。
 - 模板不可变：`app/assets/template.xlsx` 与 `app/assets/sample.json` 已纳入测试校验，不应被导出逻辑修改。
 - 重新提取示例：`python3 tools/extract_sample.py`（需先 `pip install xlrd`；读取只读参考件 `reference/OM35-original-sample.xls`，生成 `app/assets/sample.json`；仅开发时用，运行时不依赖 xlrd）。
 - 修改规则：`app/constants.py` 的 `LIMITS`/`RULES` 与 `app/checker.py` 是唯一判定源；前端规则弹窗的规则标题与限值取自 `/api/bootstrap`，规则版本、依据和解释文字由后端统一提供，版式在 `app/static/js/rulebook.js`；改完运行测试并检查该文件与界面提示文案。仅改 PAGE 1 排班格式时改 `app/page1.py`，同步 `app/static/js/domain/page1.js` 的解析/校验与 `app/static/js/features/page1.js` 的提示，并补 `tests/test_page1.py`；PAGE 1 不参与判定。
@@ -296,16 +310,16 @@ python3 tools/build_windows_zip.py
 ### 9.4 本地 API
 
 - 所有 POST 接口要求 `Host` 为 `127.0.0.1` 或 `localhost` 加当前服务端口，`Content-Type` 为 `application/json`（可带字符集）。本机客户端可省略 `Origin`，提供时必须与 `http://` 加请求中的 `Host` 完全一致。校验失败返回 403。
-- 请求体上限为 8 MiB。超过上限或请求长度无效时，服务端返回 400 并关闭该连接。客户端应使用新连接发送后续请求。
+- 请求体上限为 8 MiB。月度草稿的规范化紧凑 JSON 按 UTF-8 计算，预留 128 字节给保存请求的操作、版本和选中人员等字段。超过上限或请求长度无效时，服务端返回 400 并关闭该连接。客户端应使用新连接发送后续请求。
 - `POST /api/export` 固定使用深蓝色 X，忽略旧版配色参数。
 
 - 每人可传 `crewId`、`startDay`、`endDay`、`startSlot`（0–47）和 `endSlot`（1–48），时刻从午夜起按半小时计数。船舶的 `updated` 为可选 YYYY-MM-DD。分析请求带同源草稿头 `X-OM35-Draft: 1` 才读取本机相邻记录。人员结果中的 `coverage` 给出跨月覆盖信息。分析结果的 `ok` 仅表示没有检出违规，请另行核对记录完整性。
 - `marks` 每天 48 格，支持 `V X 0`，缺行或短行按 `0`（休息）补齐。可选 `events` 数组每条必填 `day`、`startSlot`、`endSlot`、`type`、`detail`，选填 `basis`、`reviewer`、`conclusion`。补休 `restStart`、`restEnd` 成对填写，格式 YYYY-MM-DDTHH:MM，对齐半小时。
 - `POST /api/shutdown` 由停止脚本发送本机 JSON 请求，需 `X-OM35-Stop: 1`，与草稿接口共用 Host、Origin 及内容类型校验。
 
-- `GET /api/bootstrap`：返回 `sample`、`ranks`、`eventTypes`、`ruleProfile`、`rules`（R1–R5）、`limits`（`rest24` 10.0、`rest7d` 77.0、`longRest` 6.0、`gapRest` 14.0）、`page1`（模板默认的 20 行排班，每行 `rank`/`watchkeeping`/`sea`/`port`）、`version: "2.6.1"`、`today`。
+- `GET /api/bootstrap`：返回 `sample`、`ranks`、`eventTypes`、`input`（录入限制、标识符大小写与十进制数字映射）、`ruleProfile`、`rules`（R1–R5）、`limits`（`rest24` 10.0、`rest7d` 77.0、`longRest` 6.0、`gapRest` 14.0）、`page1`（模板默认的 20 行排班，每行 `rank`/`watchkeeping`/`sea`/`port`）、`version: "2.7.0"`、`today`。
 - `POST /api/draft` 还需 `X-OM35-Draft: 1`。用 `action=read` 读取最后保存或指定 `period`（YYYYMM）的记录。文件不存在、尚未建表或没有对应记录时返回 `{"draft": null}`。首次保存时建表。用 `action=save` 提交 `data`、`selected` 和 `revision`，新建时版本为 0，过期返回 409。数据库损坏等异常返回 500，异常堆栈记录在 `app.log`。
-- `POST /api/analyze`、`POST /api/export`：请求体为状态 JSON；`page1` 随状态发送，缺省或 `null` 时按模板默认 20 行处理；提供时须为按固定顺序排列的 20 个对象：`sea`/`port` 必填且为合法排班文本（空串表示全天休息）；`rank` 可缺省，若提供必须匹配该行固定岗位；`watchkeeping` 由固定岗位决定，响应中会回填规范值。校验失败返回 400 及中文错误。响应 `Server` 头为 `OM35Checker/2.6`。
+- `POST /api/analyze`、`POST /api/export`：请求体为状态 JSON；`page1` 随状态发送，缺省或 `null` 时按模板默认 20 行处理；提供时须为按固定顺序排列的 20 个对象：`sea`/`port` 必填且为合法排班文本（空串表示全天休息）；`rank` 可缺省，若提供必须匹配该行固定岗位；`watchkeeping` 由固定岗位决定，响应中会回填规范值。校验失败返回 400 及中文错误。响应 `Server` 头为 `OM35Checker/2.7`。
 - 分析结果结构：`ok`、`totalViolations`、`crewsWithViolations`、`limits`、`crew[]`；每人含 `violations[]`、`rowRules`、`stats`（`minRest24`/`minRest7d`/`minLongestRest24`/`maxRestGap`/`totals`），已无 `maxRestPeriods24`。PAGE 1 排班不参与 `analyze` 判定，只影响导出文件。
 
 ---
@@ -320,6 +334,8 @@ python3 tools/build_windows_zip.py
 ---
 
 ## 11. 变更记录
+
+- **2.7.0（2026-12-24）** 增加草稿格式版本保护和月度容量检查，统一前后端输入限制。分离月度业务流程、Excel 生成与前端编辑操作。Windows 发布包只带生产运行库。工时规则和表格格式保持不变。
 
 - **2.6.1（2026-12-24）** 支持按日期、小时和半小时拖选。复制和待剪切区域显示流动虚线，成功粘贴后再移动工时。备注支持表格内直接编辑。
 

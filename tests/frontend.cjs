@@ -45,6 +45,38 @@ async function run(browser, base) {
   await p.goto(base);
   await ready();
   assert.match(await p.textContent('#summary-pill'), /10 项违规.*7 人/);
+  const cases = require('./fixtures/input.json');
+  const contract = await p.evaluate(async fixtures => {
+    const { boot, state, crew } = await import('/js/core/store.js');
+    const { parsePage1Schedule } = await import('/js/domain/page1.js');
+    const { validateCrew } = await import('/js/domain/roster.js');
+    const { monthBytes, updateRemarks } = await import('/js/core/actions.js');
+    const { canRestore } = await import('/js/core/history.js');
+    const { input } = boot;
+    const schedules = fixtures.schedules.map(([text]) => parsePage1Schedule(text, input).canonical ?? null);
+    const identifiers = fixtures.identifiers.map(([key, a, b]) => {
+      const [first, second] = state.data.crew;
+      return !validateCrew({...second, [key]: b}, {crew: [{...first, [key]: a}]}, input);
+    });
+    const person = crew(), previous = person.remarks, version = state.editVersion;
+    const limit = input.maxMonthBytes, alert = window.alert;
+    let warning;
+    try {
+      input.maxMonthBytes = monthBytes(state.data);
+      window.alert = message => { warning = message; };
+      const accepted = updateRemarks(person, {...previous, 1: (previous[1] || '') + '新'});
+      return { schedules, identifiers, warning, unchanged: !accepted && previous === person.remarks &&
+        version === state.editVersion && !canRestore(person, 'undo') };
+    } finally {
+      input.maxMonthBytes = limit;
+      window.alert = alert;
+    }
+  }, cases);
+  assert.deepEqual(contract.schedules, cases.schedules.map(row => row[1]));
+  assert.deepEqual(contract.identifiers, cases.identifiers.map(row => row[3]));
+  assert.match(contract.warning, /容量/);
+  assert(contract.unchanged);
+  console.log('PASS shared input validation and capacity guard before edit/history');
   await roster.nth(4).click();
   const selectedName = await p.textContent('#crew-name');
   assert.equal(await roster.count(), 14);

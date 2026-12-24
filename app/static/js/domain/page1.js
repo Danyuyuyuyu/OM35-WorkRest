@@ -3,30 +3,6 @@
    compliance (only turns template text into half-hour slots). */
 import { PAD, deepClone } from '../core/dom.js';
 
-/* Shipped fallback rows, identical to app/page1.py DEFAULT_ROWS. Only used
-   when bootstrap does not provide a valid 20-row page1 array. */
-export const PAGE1_DEFAULTS = [
-  { rank: 'MASTER', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'C/O', watchkeeping: true, sea: '0400-0800 1600-2000', port: '0400-0800 1600-2000' },
-  { rank: '2/O', watchkeeping: true, sea: '0000-0400 1200-1600', port: '0000-0400 1200-1600' },
-  { rank: '3/O', watchkeeping: true, sea: '0800-1200 2000-2400', port: '0800-1200 2000-2400' },
-  { rank: 'C/E', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: '2/E', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
-  { rank: '3/E', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
-  { rank: 'EE', watchkeeping: false, sea: '0800-1200 1400-1700 2100-2200', port: '0800-1200 1400-1700 2100-2200' },
-  { rank: 'J/O', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0400-0800 1600-2000' },
-  { rank: 'OS', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0000-0400 1200-1600' },
-  { rank: 'D/C', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 2000-2400' },
-  { rank: 'BOSUN', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'AB1', watchkeeping: true, sea: '0800-1200 2000-2400', port: '0800-1200 2000-2400' },
-  { rank: 'AB2', watchkeeping: true, sea: '0000-0400 1200-1600', port: '0000-0400 1200-1600' },
-  { rank: 'AB3', watchkeeping: true, sea: '0400-0800 1600-2000', port: '0400-0800 1600-2000' },
-  { rank: 'FITTER', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'OLR', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'E/C1', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'E/C2', watchkeeping: false, sea: '0800-1200 1300-1700', port: '0800-1200 1300-1700' },
-  { rank: 'C/COOK', watchkeeping: false, sea: '0600-0800 1000-1200 1400-1800', port: '0600-0800 1000-1200 1400-1800' }
-];
 export const PAGE1_RANK_ALIASES = { BSN: 'BOSUN', COOK: 'C/COOK', CO: 'C/O', '2O': '2/O', '3O': '3/O', JO: 'J/O', DC: 'D/C', CE: 'C/E', '2E': '2/E', '3E': '3/E', EC1: 'E/C1', EC2: 'E/C2' };
 const PAGE1_CLOCK_RE = /^(?:(\d{1,2}):(\d{2})|(\d{3,4}))$/;
 const PAGE1_INTERVAL_SRC = '(\\d{1,2}:\\d{2}|\\d{3,4})\\s*[-–—~～至]\\s*(\\d{1,2}:\\d{2}|\\d{3,4})';
@@ -61,10 +37,10 @@ function parsePage1Clock(token, isEnd) {
 }
 /* Mirrors app/page1.py parse_schedule(): validates intervals and returns the
    occupied half-hour slot set plus work/rest hours. Never throws. */
-export function parsePage1Schedule(text) {
+export function parsePage1Schedule(text, input) {
   try {
     if (typeof text !== 'string') throw new Error('工作时间段必须是文本');
-    const raw = text.trim();
+    const raw = Array.from(text.trim(), ch => input.decimalDigits[ch] ?? ch).join('');
     if (!raw) return { ok: true, intervals: [], slots: new Set(), work: 0, rest: 24, canonical: '' };
     const intervals = [];
     const occupied = new Set();
@@ -88,7 +64,7 @@ export function parsePage1Schedule(text) {
       used.forEach((slot) => { if (occupied.has(slot)) throw new Error('时间段“' + match[0] + '”与之前的时间段重叠'); });
       used.forEach((slot) => occupied.add(slot));
       intervals.push({ start: start, end: end, duration: duration, slots: used, text: page1ClockText(start) + '-' + page1ClockText(end) });
-      if (intervals.length > 12) throw new Error('每个排班最多填写 12 个工作时段');
+      if (intervals.length > input.maxIntervals) throw new Error('每个排班最多填写 ' + input.maxIntervals + ' 个工作时段');
       pos = match.index + match[0].length;
     }
     const trailing = raw.slice(pos);
@@ -107,21 +83,9 @@ export function formatPage1Hours(value) {
 export function isPage1Rows(rows) {
   return Array.isArray(rows) && rows.length === 20 && rows.every((r) => r && typeof r === 'object' && typeof r.rank === 'string' && typeof r.sea === 'string' && typeof r.port === 'string');
 }
-/* Default = boot.page1 (from template.xlsx PAGE 1) when present and valid;
-   otherwise built-in rows. */
-export function defaultPage1(bootPage1) {
-  if (isPage1Rows(bootPage1)) {
-    const rows = deepClone(bootPage1);
-    if (rows.every((r) => parsePage1Schedule(r.sea).ok && parsePage1Schedule(r.port).ok)) return rows;
-  }
-  return deepClone(PAGE1_DEFAULTS);
-}
-export function currentPage1Rows(data, bootPage1) {
-  if (data && isPage1Rows(data.page1)) {
-    const rows = deepClone(data.page1);
-    if (rows.every((r) => parsePage1Schedule(r.sea).ok && parsePage1Schedule(r.port).ok)) return rows;
-  }
-  return defaultPage1(bootPage1);
+// The controlled workbook supplies the only default schedule.
+export function currentPage1Rows(data, defaults) {
+  return deepClone(isPage1Rows(data?.page1) ? data.page1 : defaults);
 }
 export function crewUnmatchedLabel(c) { return (c.name || '未命名') + '（' + (c.rank || '—') + '）'; }
 

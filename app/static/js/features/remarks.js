@@ -2,8 +2,7 @@
 import { $, $$, esc, PAD, showToast } from '../core/dom.js';
 import { state, crew, boot } from '../core/store.js';
 import { weekdayOf, slotLabel, daysInMonth } from '../core/date.js';
-import { rememberMarks } from '../core/history.js';
-import { commitEdit } from '../analysis.js';
+import { updateRemarks } from '../core/actions.js';
 
 function addEvent(item = {}) {
   const c = crew();
@@ -14,12 +13,12 @@ function addEvent(item = {}) {
     <label class="form-field"><span>日期</span><select name="day"></select></label>
     <label class="form-field"><span>开始</span><select name="startSlot"></select></label>
     <label class="form-field"><span>结束</span><select name="endSlot"></select></label>
-    <label class="form-field form-field-wide"><span>事件说明（必填）</span><input name="detail" maxlength="200" required></label>
+    <label class="form-field form-field-wide"><span>事件说明（必填）</span><input name="detail" maxlength="${boot.input.eventFields.detail}" required></label>
     <label class="form-field"><span>补休开始（选填）</span><input name="restStart" type="datetime-local" step="1800"></label>
     <label class="form-field"><span>补休结束（选填）</span><input name="restEnd" type="datetime-local" step="1800"></label>
-    <label class="form-field"><span>依据或记录编号</span><input name="basis" maxlength="150" placeholder="如 DMLC-II、集体协议条款"></label>
-    <label class="form-field"><span>复核人</span><input name="reviewer" maxlength="40"></label>
-    <label class="form-field form-field-wide"><span>复核结论</span><input name="conclusion" maxlength="150" placeholder="留空标记为待复核"></label>
+    <label class="form-field"><span>依据或记录编号</span><input name="basis" maxlength="${boot.input.eventFields.basis}" placeholder="如 DMLC-II、集体协议条款"></label>
+    <label class="form-field"><span>复核人</span><input name="reviewer" maxlength="${boot.input.eventFields.reviewer}"></label>
+    <label class="form-field form-field-wide"><span>复核结论</span><input name="conclusion" maxlength="${boot.input.eventFields.conclusion}" placeholder="留空标记为待复核"></label>
     <button type="button" class="btn btn-outline-danger">移除此事件</button>`;
   for (const [key, label] of Object.entries(boot.eventTypes)) {
     $('[name=type]', box).add(new Option(label, key));
@@ -77,7 +76,7 @@ export function openRemarksModal() {
   $('#event-error').textContent = '';
   (c.events || []).forEach(addEvent);
   $('#add-event').onclick = () => {
-    if ($$('.event-row').length >= 100) return showToast('每人每月最多登记 100 条事件。', 'error');
+    if ($$('.event-row').length >= boot.input.maxEvents) return showToast('每人每月最多登记 ' + boot.input.maxEvents + ' 条事件。', 'error');
     const box = addEvent();
     $('select', box).focus();
     box.scrollIntoView({block: 'nearest'});
@@ -87,7 +86,7 @@ export function openRemarksModal() {
     const remark = (c.remarks && c.remarks[String(d)]) || '';
     rows.push(`<label class="remark-row">
         <span>${PAD(d)} ${weekdayOf(d)}</span>
-        <input type="text" data-day="${d}" maxlength="500" value="${esc(remark)}" placeholder="航行 / 作业 / 港口备注（可选）" autocomplete="off">
+        <input type="text" data-day="${d}" maxlength="${boot.input.maxRemark}" value="${esc(remark)}" placeholder="航行 / 作业 / 港口备注（可选）" autocomplete="off">
       </label>`);
   }
   $('#remarks-list').innerHTML = rows.join('');
@@ -108,10 +107,7 @@ export function submitRemarks(e) {
     if (val) map[inp.dataset.day] = val;
     else delete map[inp.dataset.day];
   });
-  rememberMarks(c);
-  c.events = events;
-  c.remarks = map;
-  commitEdit({ full: true });
+  if (!updateRemarks(c, map, events)) return;
   $('#remarks-dialog').close();
   showToast('已保存备注与事件。', 'ok', 3000);
 }
@@ -128,7 +124,7 @@ export function bindInlineRemarks() {
     const person = crew(), day = Number(button.dataset.remarkDay);
     const input = document.createElement('input');
     input.className = 'remark-editor';
-    input.maxLength = 500;
+    input.maxLength = boot.input.maxRemark;
     input.autocomplete = 'off';
     input.setAttribute('aria-label',day+' 日备注');
     input.title = '回车保存并移到次日，Shift+回车移到上一日，Esc 取消';
@@ -141,11 +137,10 @@ export function bindInlineRemarks() {
       input.remove();
       const text = input.value.trim();
       if (!save || person !== crew() || text === (person.remarks?.[day] || '')) return;
-      rememberMarks(person);
-      person.remarks = {...person.remarks};
-      if (text) person.remarks[day] = text;
-      else delete person.remarks[day];
-      commitEdit({full:true});
+      const remarks = { ...person.remarks };
+      if (text) remarks[day] = text;
+      else delete remarks[day];
+      updateRemarks(person, remarks);
     }
     input.addEventListener('blur',() => finish(true));
     input.addEventListener('keydown',e => {

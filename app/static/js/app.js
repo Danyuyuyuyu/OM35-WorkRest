@@ -3,13 +3,14 @@
 import { $, PAD, deepClone, showFatal } from './core/dom.js';
 import { state, setBoot } from './core/store.js';
 import { loadBootstrap } from './core/api.js';
-import { defaultPage1 } from './domain/page1.js';
+import { isPage1Rows } from './domain/page1.js';
 import { populateRuleFilter, rulesLabel } from './rulebook.js';
 import { fillYearOptions, fillMonthOptions, populateRankDatalist } from './views/header.js';
 import { scheduleAnalyze } from './analysis.js';
 import { bindEvents } from './events.js';
 
-import { bindDrafts, readDraft, useDraft } from './features/drafts.js';
+import { bindDrafts, readDraft } from './features/drafts.js';
+import { restoreDraft } from './core/actions.js';
 import { initDisplay } from './features/display.js';
 
 async function init() {
@@ -17,7 +18,7 @@ async function init() {
   let boot;
   try {
     boot = await loadBootstrap();
-    if (!boot || !boot.sample || !Array.isArray(boot.sample.crew) || !boot.sample.crew.length) {
+    if (!boot?.input || !isPage1Rows(boot.page1) || !boot.sample || !Array.isArray(boot.sample.crew) || !boot.sample.crew.length) {
       throw new Error('基础数据格式不正确。');
     }
   } catch (err) {
@@ -26,6 +27,9 @@ async function init() {
     return;
   }
   setBoot(boot);
+  for (const [prefix, fields] of [['f', boot.input.crewFields], ['ship', boot.input.shipFields]]) {
+    for (const [key, size] of Object.entries(fields)) $('#' + prefix + '-' + key).maxLength = size;
+  }
   fillYearOptions();
   fillMonthOptions();
   populateRankDatalist();
@@ -35,7 +39,7 @@ async function init() {
   $('#btn-sample').title = '在独立窗口打开示例（' + boot.sample.ship.name + ' / ' + boot.sample.year + '-' + PAD(boot.sample.month) + '）';
 
   state.data = deepClone(boot.sample);
-  state.data.page1 = defaultPage1(boot.page1);
+  state.data.page1 = deepClone(boot.page1);
   state.data.crew.forEach((c) => {
     c.remarks = c.remarks || {};
     c.marks = Array.isArray(c.marks) ? c.marks : [];
@@ -44,11 +48,11 @@ async function init() {
   state.reasonsFilter = 'selected';
   try {
     const draft = await readDraft();
-    useDraft(draft);
+    restoreDraft(draft);
     state.autoPick = !draft;
     state.dirty = !!draft;
   } catch (error) {
-    showFatal('无法读取本机草稿，请检查本地服务及磁盘后刷新页面。' + error.message);
+    showFatal('无法读取本机草稿。' + error.message);
     return;
   }
   bindEvents();

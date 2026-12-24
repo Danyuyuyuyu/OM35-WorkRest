@@ -1,9 +1,9 @@
 /* Crew add/edit/delete modal flow. */
 import { $, $$, showToast } from '../core/dom.js';
-import { state, crew } from '../core/store.js';
+import { state, crew, boot } from '../core/store.js';
 import { daysInMonth, slotLabel } from '../core/date.js';
 import { suggestSheet, validateCrew } from '../domain/roster.js';
-import { commitEdit } from '../analysis.js';
+import { updateCrew, removeCrew } from '../core/actions.js';
 
 export function clearCrewError() {
   const box = $('#crew-error');
@@ -23,13 +23,13 @@ export function updateSuggestedSheet() {
   if (state.sheetTouched || !state.data) return;
   const rank = $('#f-rank').value;
   const name = $('#f-name').value;
-  $('#f-sheet').value = suggestSheet(rank, name, state.editingIndex, state.data.crew);
+  $('#f-sheet').value = suggestSheet(rank, name, state.editingIndex, state.data.crew, boot.input);
 }
 export function openCrewModal(mode) {
   if (!state.data) return;
   state.modalMode = mode === 'edit' ? 'edit' : 'add';
-  if (state.modalMode === 'add' && state.data.crew.length >= 80) {
-    showToast('人员数量已达 80 人上限，请先删除不再需要的人员。', 'error', 3600);
+  if (state.modalMode === 'add' && state.data.crew.length >= boot.input.maxCrew) {
+    showToast('人员数量已达 ' + boot.input.maxCrew + ' 人上限，请先删除不再需要的人员。', 'error', 3600);
     return;
   }
   state.editingIndex = state.modalMode === 'edit' ? state.selected : -1;
@@ -42,7 +42,7 @@ export function openCrewModal(mode) {
   if (isAdd) {
     $('#f-rank').value = 'AB';
     $('#f-name').value = '';
-    $('#f-sheet').value = suggestSheet('AB', '', -1, state.data.crew);
+    $('#f-sheet').value = suggestSheet('AB', '', -1, state.data.crew, boot.input);
     $('#f-watch').value = '0';
     $('#crew-delete').disabled = false;
   } else {
@@ -88,29 +88,10 @@ function readCrewForm() {
 export function submitCrewForm(e) {
   e.preventDefault();
   const v = readCrewForm();
-  const err = validateCrew(v, { selfIndex: state.editingIndex, crew: state.data.crew });
+  const err = validateCrew(v, { selfIndex: state.editingIndex, crew: state.data.crew }, boot.input);
   if (err) { showCrewError(err); return; }
-  const dim = daysInMonth();
-  if (state.modalMode === 'add') {
-    const c = {
-      ...v,
-      marks: Array.from({ length: dim }, () => '0'.repeat(48)),
-      remarks: {}, events: []
-    };
-    state.data.crew.push(c);
-    state.selected = state.data.crew.length - 1;
-    state.reasonsFilter = 'selected';
-  } else {
-    const idx = state.editingIndex;
-    const c = state.data.crew[idx];
-    if (!c) return;
-    Object.assign(c, v);
-    while (c.marks.length < dim) c.marks.push('0'.repeat(48));
-    c.marks = c.marks.slice(0, dim);
-    c.remarks = c.remarks || {};
-  }
+  if (!updateCrew(state.editingIndex, v)) return;
   $('#crew-dialog').close();
-  commitEdit({ full: true });
   showToast(state.modalMode === 'add' ? `已添加人员：${v.name}（${v.sheet}）。` : `已保存人员：${v.name}（${v.sheet}）。`, 'ok', 3000);
 }
 export function deleteCrew(index) {
@@ -123,11 +104,8 @@ export function deleteCrew(index) {
   if (!c) return;
   const ok = window.confirm(`删除人员「${c.name}」（工作表：${c.sheet}）？\n\n该人员的 工时、备注与事件将一并删除，无法撤销。`);
   if (!ok) return;
-  state.data.crew.splice(index, 1);
-  if (state.selected >= state.data.crew.length) state.selected = state.data.crew.length - 1;
-  if (state.reasonsFilter === 'selected' && state.selected < 0) state.selected = 0;
+  removeCrew(index);
   const dlg = $('#crew-dialog');
   if (dlg && dlg.open) dlg.close();
-  commitEdit({ full: true });
   showToast(`已删除人员：${c.name}（${c.sheet}）。`, 'ok', 3000);
 }

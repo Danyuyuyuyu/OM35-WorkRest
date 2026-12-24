@@ -36,9 +36,9 @@
       <details class="vessel">
         <summary title="编辑船舶信息"><span id="ship-label"></span>⌄</summary>
         <div class="pop">
-          <label>船名<input id="ship-name" maxlength="60" spellcheck="false"></label>
-          <label>IMO 编号<input id="ship-imo" maxlength="24" spellcheck="false"></label>
-          <label>船旗<input id="ship-flag" maxlength="40" spellcheck="false"></label>
+          <label>船名<input id="ship-name" spellcheck="false"></label>
+          <label>IMO 编号<input id="ship-imo" spellcheck="false"></label>
+          <label>船旗<input id="ship-flag" spellcheck="false"></label>
           <label>排班表更新日（可留空）<input id="ship-updated" type="date"></label>
           <button class="btn btn-primary" id="ship-done">完成</button>
         </div>
@@ -197,21 +197,21 @@
         <div class="form-grid">
           <label class="form-field">
             <span>职位 <em>Rank</em></span>
-            <input id="f-rank" type="text" list="rank-list" maxlength="24" autocomplete="off" placeholder="如 MASTER / AB / OS">
+            <input id="f-rank" type="text" list="rank-list" autocomplete="off" placeholder="如 MASTER / AB / OS">
             <datalist id="rank-list"></datalist>
           </label>
           <label class="form-field">
             <span>姓名 <em>Name</em></span>
-            <input id="f-name" type="text" maxlength="40" autocomplete="off" placeholder="船员姓名">
+            <input id="f-name" type="text" autocomplete="off" placeholder="船员姓名">
           </label>
           <label class="form-field form-field-wide">
             <span>工作表名 <em>Worksheet</em></span>
-            <input id="f-sheet" type="text" maxlength="31" autocomplete="off" placeholder="导出 Excel 中的页签名称">
+            <input id="f-sheet" type="text" autocomplete="off" placeholder="导出 Excel 中的页签名称">
             <small>每人一张工作表；名称在文件内必须唯一，不能包含 : \ / ? * [ ] 等字符，也不能用 PAGE 1 / PAGE 3。</small>
           </label>
           <label class="form-field form-field-wide">
             <span>船员编号 <em>跨月匹配 · 选填</em></span>
-            <input id="f-crewId" maxlength="40" autocomplete="off" placeholder="未填时按唯一姓名匹配，相邻月份应保持一致">
+            <input id="f-crewId" autocomplete="off" placeholder="未填时按唯一姓名匹配，相邻月份应保持一致">
           </label>
           <label class="form-field">
             <span>本月起始日（含）</span>

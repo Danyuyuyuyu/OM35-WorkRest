@@ -134,8 +134,7 @@ def _neighbors(current: dict, adjacent: list[dict]) -> dict:
         return {}
     allowed = neighbor_periods(current["year"], current["month"])
     result = {}
-    for raw in adjacent:
-        state = normalize_state(raw)
+    for state in adjacent:
         period = state["year"] * 100 + state["month"]
         if period in allowed and _vessel(state["ship"]) == vessel:
             result[period] = (_unique_people(state), days_in_month(state["year"], state["month"]))
@@ -331,7 +330,12 @@ def analyze_crew(crew: dict, year: int, month: int, *,
 
 
 def check_all(state: Any, *, adjacent=()) -> dict[str, Any]:
-    normalized = normalize_state(state)
+    """Validate standalone callers, including their optional adjacent months."""
+    return check_month(normalize_state(state), adjacent=[normalize_state(raw) for raw in adjacent])
+
+
+def check_month(normalized: dict, *, adjacent=()) -> dict[str, Any]:
+    """Check canonical records already validated at input or draft load."""
     year, month = normalized["year"], normalized["month"]
     dim = days_in_month(year, month)
     periods = neighbor_periods(year, month)

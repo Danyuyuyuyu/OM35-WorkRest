@@ -1,0 +1,24 @@
+{
+  "schedules": [
+    ["０８００-１２００", "0800-1200"],
+    ["8:00至12:00，13:30～17:00", "0800-1200 1330-1700"],
+    ["2330-0130", "2330-0130"],
+    ["2000-2400", "2000-2400"],
+    ["", ""],
+    ["0800-1200 1130-1400", null],
+    ["0800-1200 1200-1215", null],
+    ["2400-0100", null],
+    ["0000-0000", null]
+  ],
+  "identifiers": [
+    ["sheet", "Straße", "STRASSE", false],
+    ["sheet", "ΟΣ", "οσ", false],
+    ["sheet", "A1", "A2", true],
+    ["sheet", "A1", "PAGE 1", false],
+    ["sheet", "A1", "A/B", false],
+    ["crewId", "abc", "ABC", false],
+    ["crewId", "Straße", "STRASSE", false],
+    ["crewId", "ı", "I", true],
+    ["crewId", "", "", true]
+  ]
+}

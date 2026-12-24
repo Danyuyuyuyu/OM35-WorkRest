@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import workbook as wb  # noqa: E402
-from app.workbook import _m  # noqa: E402
+from app.workbook.package import _m  # noqa: E402
 
 RID = "{" + wb.NS_DOC_REL + "}id"
 IGNORABLE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Ignorable"

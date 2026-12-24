@@ -1,6 +1,17 @@
 """Shared constants for the OM35 work/rest checker."""
 from __future__ import annotations
 
+VERSION = "2.7.0"
+MAX_BODY = 8 * 1024 * 1024
+# Space for the save envelope, including selection and revision numbers.
+MAX_MONTH_BYTES = MAX_BODY - 128
+MAX_CREW = 80
+MAX_EVENTS = 100
+MAX_REMARK = 500
+CREW_FIELDS = {"rank": 24, "name": 40, "sheet": 31, "crewId": 40}
+SHIP_FIELDS = {"name": 60, "imo": 24, "flag": 40}
+EVENT_FIELDS = {"detail": 200, "basis": 150, "reviewer": 40, "conclusion": 150}
+
 MONTH_NAMES = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
     "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",

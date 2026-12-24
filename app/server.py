@@ -24,17 +24,15 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.records import EVENT_TYPES, ValidationError, load_sample, normalize_state  # noqa: E402
-from app.checker import check_all, neighbor_periods  # noqa: E402
+from app.constants import MAX_BODY, VERSION  # noqa: E402
 from app.drafts import Conflict, DEFAULT_PATH, draft_request  # noqa: E402
-from app.constants import LIMITS, RANKS, RULES, RULE_PROFILE  # noqa: E402
-from app.page1 import default_page1  # noqa: E402
-from app.workbook import WorkbookError, build_workbook, export_filename  # noqa: E402
+from app.records import ValidationError  # noqa: E402
+from app.services import analyze_month, build_bootstrap, export_month  # noqa: E402
+from app.workbook import WorkbookError  # noqa: E402
 
 STATIC_DIR = ROOT / "app" / "static"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-MAX_BODY = 8 * 1024 * 1024
 DRAFT_PATH = DEFAULT_PATH
 LOG_PATH = ROOT / "app.log"
 
@@ -49,6 +47,7 @@ JS_MODULES = (
     "analysis.js",
     "events.js",
     "rulebook.js",
+    "core/actions.js",
     "core/api.js",
     "core/date.js",
     "core/dom.js",
@@ -95,23 +94,8 @@ def _log(message: str) -> None:
         pass
 
 
-def build_bootstrap() -> dict:
-    sample = load_sample()
-    return {
-        "sample": sample,
-        "ranks": RANKS,
-        "rules": RULES,
-        "ruleProfile": RULE_PROFILE,
-        "eventTypes": {k: labels[0] for k, labels in EVENT_TYPES.items()},
-        "limits": LIMITS,
-        "page1": default_page1(),
-        "version": "2.6.1",
-        "today": {"year": datetime.now().year, "month": datetime.now().month},
-    }
-
-
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OM35Checker/2.6"
+    server_version = "OM35Checker/" + VERSION.rsplit(".", 1)[0]
     protocol_version = "HTTP/1.1"
 
     # -- helpers ---------------------------------------------------------
@@ -227,17 +211,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_analyze(self, raw: dict) -> None:
         try:
-            adjacent = []
-            # Only the normal application may opt in to reading saved data.
-            # Demo and stateless callers never read anything from SQLite.
-            if self.headers.get("X-OM35-Draft") is not None:
-                current = normalize_state(raw)
-                for period in neighbor_periods(current["year"], current["month"]):
-                    if 200001 <= period <= 210012:
-                        record = draft_request(DRAFT_PATH, {"action": "read", "period": period})
-                        if record:
-                            adjacent.append(record["data"])
-            result = check_all(raw, adjacent=adjacent)
+            path = DRAFT_PATH if "X-OM35-Draft" in self.headers else None
+            result = analyze_month(raw, draft_path=path)
         except ValidationError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
@@ -249,9 +224,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_export(self, raw: dict) -> None:
         try:
-            state = normalize_state(raw)
-            filename = export_filename(state)
-            data = build_workbook(state)
+            filename, data = export_month(raw)
         except (ValidationError, WorkbookError) as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
             return

@@ -1,7 +1,7 @@
 /* Roster list and undo toolbar views. */
 import { $, prefersReducedMotion } from '../core/dom.js';
 import { canRestore } from '../core/history.js';
-import { state, crew } from '../core/store.js';
+import { state, crew, boot } from '../core/store.js';
 import { resultFor, visibleViolations } from '../analysis-state.js';
 import { rankAbbr } from '../domain/roster.js';
 
@@ -57,9 +57,9 @@ export function renderRoster() {
   }
   const addBtn = $('#btn-add-crew');
   if (addBtn) {
-    const full = state.data.crew.length >= 80;
+    const full = state.data.crew.length >= boot.input.maxCrew;
     addBtn.disabled = full;
-    addBtn.title = full ? '人员数量已达 80 人上限' : '添加人员';
+    addBtn.title = full ? '人员数量已达 ' + boot.input.maxCrew + ' 人上限' : '添加人员';
   }
 }
 

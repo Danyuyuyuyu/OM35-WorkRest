@@ -1,5 +1,5 @@
 import { $, $$, showToast } from '../core/dom.js';
-import { crew } from '../core/store.js';
+import { crew, boot } from '../core/store.js';
 import { canRestore } from '../core/history.js';
 
 const storageKey = 'om35-quick-notes';
@@ -68,12 +68,12 @@ export function bindMenu(run, focusGrid) {
     const lines = [...new Set(input.value.split('\n').map(s => s.trim()).filter(Boolean))];
     const text = input.value.trim().replace(/\n+/g,' ');
     if (dialog.dataset.mode === 'manage') {
-      if (lines.length > 30 || lines.some(s => s.length > 500)) return window.alert('最多 30 项，每项限 500 字。');
+      if (lines.length > 30 || lines.some(s => s.length > boot.input.maxRemark)) return window.alert('最多 30 项，每项限 ' + boot.input.maxRemark + ' 字。');
       try { localStorage.setItem(storageKey, JSON.stringify(lines)); }
       catch { return window.alert('浏览器禁止保存，请检查本地存储设置。'); }
       showToast('常用备注已保存','ok');
     } else {
-      if (text.length > 500) return window.alert('每日备注限 500 字。');
+      if (text.length > boot.input.maxRemark) return window.alert('每日备注限 ' + boot.input.maxRemark + ' 字。');
       run('note',text);
     }
     dialog.close();

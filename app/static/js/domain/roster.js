@@ -31,18 +31,22 @@ export function sheetBase(rank) {
   return cleaned ? cleaned.slice(0, 10) : 'CREW';
 }
 
-export function suggestSheet(rank, name, selfIndex, crewList) {
+function fold(value, input) {
+  return Array.from(value.trim(), ch => input.caseFold[ch] ?? ch).join('');
+}
+
+export function suggestSheet(rank, name, selfIndex, crewList, input) {
   const base = sheetBase(rank);
   const others = (crewList || []).filter((_, i) => i !== selfIndex);
-  const used = new Set(others.map((c) => String(c.sheet || '').trim().toLowerCase()));
+  const used = new Set(others.map((c) => fold(c.sheet || '', input)));
   const first = String(name || '').trim().split(/\s+/).filter(Boolean)[0] || '';
   const wantName = NAME_BASES.has(base) || ['AB1', 'AB2', 'AB3'].indexOf(base) >= 0;
-  let cand = (wantName && first) ? (base + ' ' + first).slice(0, 31) : base;
-  if (used.has(cand.toLowerCase())) {
-    if (first) cand = (base + ' ' + first).slice(0, 31);
+  let cand = (wantName && first) ? (base + ' ' + first).slice(0, input.crewFields.sheet) : base;
+  if (used.has(fold(cand, input))) {
+    if (first) cand = (base + ' ' + first).slice(0, input.crewFields.sheet);
     let n = 2;
-    while (used.has(cand.toLowerCase()) && n < 100) {
-      cand = (base + (first ? ' ' + first : '') + ' ' + n).replace(/\s+/g, ' ').trim().slice(0, 31);
+    while (used.has(fold(cand, input)) && n <= input.maxCrew + 1) {
+      cand = (base + (first ? ' ' + first : '') + ' ' + n).replace(/\s+/g, ' ').trim().slice(0, input.crewFields.sheet);
       n += 1;
     }
   }
@@ -61,29 +65,29 @@ export function hasAnyRemarks(data) {
 
 /* Returns null, or { field: 'rank'|'name'|'sheet'|null, message }.
    The crew modal maps field to its DOM control; messages are user-facing Chinese. */
-export function validateCrew(v, options) {
+export function validateCrew(v, options, input) {
   const opts = options || {};
   const selfIndex = opts.selfIndex === undefined ? -1 : opts.selfIndex;
   const crewList = opts.crew || [];
-  if (selfIndex < 0 && crewList.length >= 80) return { field: null, message: '人员数量不能超过 80 人（当前已达上限）。' };
+  if (selfIndex < 0 && crewList.length >= input.maxCrew) return { field: null, message: `人员数量不能超过 ${input.maxCrew} 人（当前已达上限）。` };
   if (v.startDay === v.endDay && v.startSlot >= v.endSlot) {
     return { field: 'endSlot', message: '同日截止时刻必须晚于起始时刻。' };
   }
   if (v.startDay > v.endDay) return { field: 'endDay', message: '截止日不能早于起始日。' };
-  if (v.crewId && crewList.some((c, i) => i !== selfIndex && c.crewId?.toLowerCase() === v.crewId.toLowerCase())) {
+  if (v.crewId && crewList.some((c, i) => i !== selfIndex && fold(c.crewId || '', input) === fold(v.crewId, input))) {
     return { field: 'crewId', message: '船员编号重复，请核实人员身份。' };
   }
-  if (!v.rank) return { field: 'rank', message: '请填写职位（Rank），例如 MASTER / AB / OS。' };
-  if (v.rank.length > 24) return { field: 'rank', message: '职位不能超过 24 个字符。' };
-  if (!v.name) return { field: 'name', message: '请填写姓名（Name）。' };
-  if (v.name.length > 40) return { field: 'name', message: '姓名不能超过 40 个字符。' };
-  if (!v.sheet) return { field: 'sheet', message: '请填写工作表名（Worksheet）。' };
-  if (v.sheet.length > 31) return { field: 'sheet', message: '工作表名不能超过 31 个字符（Excel 限制）。' };
+  for (const [field, label] of Object.entries({rank: '职位', name: '姓名', sheet: '工作表名', crewId: '船员编号'})) {
+    const value = v[field] || '';
+    if (!value && field !== 'crewId') return { field, message: '请填写' + label + '。' };
+    const limit = input.crewFields[field];
+    if ([...value].length > limit) return { field, message: label + '不能超过 ' + limit + ' 个字符。' };
+  }
   if (SHEET_INVALID.test(v.sheet)) return { field: 'sheet', message: '工作表名不能包含 : \\ / ? * [ ] 等字符。' };
   if (v.sheet.startsWith("'") || v.sheet.endsWith("'")) return { field: 'sheet', message: "工作表名不能以单引号开头或结尾。" };
   if (v.sheet.startsWith('__')) return { field: 'sheet', message: '工作表名不能以 __ 开头。' };
-  if (['page 1', 'page 3'].indexOf(v.sheet.toLowerCase()) >= 0) return { field: 'sheet', message: '工作表名不能使用保留名称 PAGE 1 / PAGE 3。' };
-  const dup = crewList.some((c, i) => i !== selfIndex && String(c.sheet || '').trim().toLowerCase() === v.sheet.toLowerCase());
+  if (['page 1', 'page 3'].indexOf(fold(v.sheet, input)) >= 0) return { field: 'sheet', message: '工作表名不能使用保留名称 PAGE 1 / PAGE 3。' };
+  const dup = crewList.some((c, i) => i !== selfIndex && fold(c.sheet || '', input) === fold(v.sheet, input));
   if (dup) return { field: 'sheet', message: `工作表名「${v.sheet}」已存在，请更换；同一文件内每人的页签必须唯一。` };
   return null;
 }

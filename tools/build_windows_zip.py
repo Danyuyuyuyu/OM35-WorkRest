@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage the portable Windows package and build the release ZIP.
 
-The Windows runtime (Python 3.12 embeddable + openpyxl/et_xmlfile/Pillow) is
+The Windows runtime (Python 3.12 embeddable) is
 prepared once under ``build/win/stage/OM35-WorkRest/runtime``.  This script
 copies that runtime together with the current application sources, docs and
 launchers, writes a fresh ``python312._pth``, and produces:
@@ -84,12 +84,11 @@ def stage_package() -> None:
     if not RUNTIME_SRC.is_dir():
         _fail(
             "找不到 Windows 运行库 build/win/stage/OM35-WorkRest/runtime。\n"
-            "请按 README「重新生成 Windows 包」准备 Python 3.12 embeddable + "
-            "openpyxl/et_xmlfile/Pillow 后再运行本脚本。"
+            "请按 README「重新生成 Windows 包」准备 Python 3.12 embeddable 后再运行本脚本。"
         )
-    for name in ("sqlite3.dll", "_sqlite3.pyd"):
+    for name in ("sqlite3.dll", "_sqlite3.pyd", "_elementtree.pyd", "pyexpat.pyd", "python312.dll", "vcruntime140.dll"):
         if not (RUNTIME_SRC / name).is_file():
-            _fail(f"缺少本机草稿依赖 {name}")
+            _fail(f"缺少运行库文件 {name}")
     for name in DOCS:
         if not (ROOT / name).is_file():
             _fail(f"缺少发布文档 {name}")
@@ -98,15 +97,14 @@ def stage_package() -> None:
     STAGE.mkdir(parents=True)
 
     print("复制运行库 ...")
-    _copy_tree(RUNTIME_SRC, STAGE / "runtime", {"__pycache__", "*.pyc", ".DS_Store"})
+    _copy_tree(RUNTIME_SRC, STAGE / "runtime", {"__pycache__", "*.pyc", ".DS_Store", "site-packages"})
 
     print("复制应用源码 ...")
     _copy_tree(
         ROOT / "app",
         STAGE / "app",
-        {"__pycache__", "*.pyc", ".DS_Store", "*.sqlite3*"},
+        {"__pycache__", "*.pyc", ".DS_Store", "*.sqlite3*", "*.log"},
     )
-
 
     for name in DOCS:
         shutil.copy2(ROOT / name, STAGE / name)
@@ -119,12 +117,8 @@ def stage_package() -> None:
     txt = STAGE / "使用说明.txt"
     txt.write_bytes(b"\xef\xbb\xbf" + _crlf(txt.read_text(encoding="utf-8-sig")))
 
-    # The embeddable distribution reads this file next to python.exe.  Paths
-    # are relative to the runtime directory; site.main() enables site-packages.
-    pth = STAGE / "runtime" / "python312._pth"
-    pth.write_bytes(
-        _crlf("python312.zip\n.\nLib\\site-packages\nimport site\n")
-    )
+    # Only the embedded standard library and adjacent extension modules.
+    (STAGE / "runtime" / "python312._pth").write_bytes(_crlf("python312.zip\n.\n"))
 
     required = [
         STAGE / "Start-OM35.bat",
@@ -138,8 +132,10 @@ def stage_package() -> None:
         STAGE / "runtime" / "pythonw.exe",
         STAGE / "runtime" / "python.exe",
         STAGE / "runtime" / "python312.zip",
-        STAGE / "runtime" / "Lib" / "site-packages" / "openpyxl" / "__init__.py",
-        STAGE / "runtime" / "Lib" / "site-packages" / "PIL" / "__init__.py",
+        STAGE / "app" / "services.py",
+        STAGE / "app" / "migrations.py",
+        STAGE / "app" / "workbook" / "__init__.py",
+        STAGE / "app" / "static" / "js" / "core" / "actions.js",
     ]
     missing = [str(p.relative_to(STAGE)) for p in required if not p.exists()]
     if missing:
