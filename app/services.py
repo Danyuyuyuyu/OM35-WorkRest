@@ -40,7 +40,6 @@ def input_contract() -> dict:
 def build_bootstrap() -> dict:
     now = datetime.now()
     return {
-        "sample": records.load_sample(),
         "ranks": constants.RANKS,
         "rules": constants.RULES,
         "ruleProfile": constants.RULE_PROFILE,
@@ -55,7 +54,7 @@ def build_bootstrap() -> dict:
 
 def analyze_month(raw: dict, *, draft_path: Path | None = None, vessel=None,
                   cache=None, force=False) -> dict:
-    """Stateless and demo requests omit the path and never read local drafts."""
+    """Stateless requests omit the path and never read local drafts."""
     current = records.normalize_state(raw)
     adjacent = []
     if draft_path is not None:

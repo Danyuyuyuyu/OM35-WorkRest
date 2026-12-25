@@ -325,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._api_bootstrap()
             except Exception as exc:  # pragma: no cover - defensive
                 _log("bootstrap failed: " + traceback.format_exc())
-                self._send_json(500, {"ok": False, "error": "读取示例数据失败：" + str(exc)})
+                self._send_json(500, {"ok": False, "error": "读取基础数据失败：" + str(exc)})
             return
         if path == "/api/health":
             self._send_json(200, {"ok": True, "service": "om35-workrest"})

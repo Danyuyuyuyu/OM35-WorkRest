@@ -5,7 +5,7 @@ import { inService } from '../core/date.js';
 import { changeMonth } from '../core/actions.js';
 import { requestDraft, exportSnapshot, exportBackup, importBackup } from '../core/api.js';
 import { downloadBlob } from './export.js';
-import { demo, currentRevision, period, protect, flushDraft, saveNow, backupStatus, notifySaved } from './drafts.js';
+import { currentRevision, period, protect, flushDraft, saveNow, backupStatus, notifySaved } from './drafts.js';
 
 const kinds = {
   auto:['自动版本','Automatic'], day:['当日最后版本','End of day'], manual:['手动创建','Manual'],
@@ -39,10 +39,6 @@ function summary(data) {
 
 export function bindRecovery() {
   const history = $('#btn-history'), backups = $('#btn-backups');
-  if (demo) {
-    history.hidden = backups.hidden = true;
-    return;
-  }
   const dlg = $('#recovery-dialog'), list = $('#recovery-list'), preview = $('#recovery-preview');
   const message = $('#recovery-message'), create = $('#recovery-create');
   const transfers = $('#transfer-actions'), fileInput = $('#transfer-file'), download = $('#transfer-export');
@@ -149,9 +145,9 @@ export function bindRecovery() {
     if (dlg.open) return;
     all = database;
     fatal = startup;
-    create.hidden = fatal;
+    create.hidden = fatal || !state.data?.crew.length;
     transfers.hidden = true;
-    download.hidden = fatal;
+    download.hidden = fatal || !state.data?.crew.length;
     create.textContent = all ? tr('立即备份','Back up now') : tr('创建手动版本','Create version');
     $('#recovery-title').textContent = all ? backups.textContent : history.textContent;
     $('#recovery-scope').textContent = all ? tr('本机 · 所有月份','Local · All months') : state.data.year + ' / ' + state.data.month;

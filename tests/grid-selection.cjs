@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
 module.exports = async function testSelection({p, base, ready, row, shot, roster}) {
-  await p.goto(base + '/?demo=1');
+  await p.goto(base);
   await ready();
   await roster.nth(2).click();
   const cell = (d,s) => p.locator('td.cell[data-day="'+d+'"][data-slot="'+s+'"]');

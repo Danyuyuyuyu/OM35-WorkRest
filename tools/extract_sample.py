@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the demo roster and V/X marks from the original .xls reference file.
-
-Source: reference/OM35-original-sample.xls (the user-supplied workbook, kept
-read-only and never used at runtime).  Output: app/assets/sample.json.
-
-Only used to rebuild the bundled demo data; the app itself never parses .xls.
-Requires the third-party `xlrd` package (pip install xlrd).
-"""
+"""Read the November reference into a private local JSON file using xlrd."""
 from __future__ import annotations
 
 import calendar
@@ -19,27 +12,10 @@ import xlrd
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "reference" / "OM35-original-sample.xls"
-OUT = ROOT / "app" / "assets" / "sample.json"
+OUT = ROOT / "private-backups" / "reference-2026-11.json"
 
 YEAR, MONTH = 2026, 11
 NDAYS = calendar.monthrange(YEAR, MONTH)[1]
-# Sheet names retain the trailing spaces present in the source workbook.
-CREW_SHEETS = [
-    "MASTER ",
-    "CO",
-    "2O",
-    "3O ",
-    "JO",
-    "BSN ",
-    "AB HE",
-    "AB XING ",
-    "AB DING",
-    "AB QI",
-    "OS ZHANG",
-    "DC ZHANG",
-    "DC DUAN",
-    "COOK",
-]
 
 
 def main() -> None:
@@ -55,8 +31,10 @@ def main() -> None:
     flag = header_text(6, 45, "Flag of Ship")
 
     crew = []
-    for sheet in CREW_SHEETS:
-        ws = wb.sheet_by_name(sheet)
+    for ws in wb.sheets():
+        sheet = ws.name
+        if sheet.strip().upper() in {"PAGE 1", "PAGE 3"}:
+            continue
         rank = str(ws.cell_value(4, 26) or "").strip()      # AA5
         name = str(ws.cell_value(4, 38) or "").strip()      # AM5
         wk_raw = str(ws.cell_value(4, 54) or "")            # BC5
@@ -105,14 +83,10 @@ def main() -> None:
         "month": MONTH,
         "crew": crew,
     }
-    OUT.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    OUT.parent.mkdir(exist_ok=True, mode=0o700)
+    with OUT.open("x", encoding="utf-8") as output:
+        json.dump(data, output, ensure_ascii=False, indent=2)
     print(f"wrote {OUT} ({len(crew)} crew, {NDAYS} days)")
-    for c in crew:
-        print(
-            f"  {c['sheet']!r:10} rank={c['rank']!r:7} name={c['name']!r:16} "
-            f"wk={'Y' if c['watchkeeper'] else 'N'} marks={len(c['marks'])} "
-            f"remarks={len(c['remarks'])}"
-        )
 
 
 if __name__ == "__main__":

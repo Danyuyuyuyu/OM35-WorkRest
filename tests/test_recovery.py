@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.testdata import load_sample
 from app import drafts, records, recovery
 
 
@@ -16,7 +17,7 @@ class RecoveryTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "drafts.sqlite3"
-        self.data = records.load_sample()
+        self.data = load_sample()
         self.data["crew"] = self.data["crew"][:2]
         self.period = self.data["year"] * 100 + self.data["month"]
 

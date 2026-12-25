@@ -45,6 +45,18 @@ async function run(browser, base) {
     if (await p.locator('#more').evaluate(el => el.open)) await p.keyboard.press('Escape');
   };
   const confirm = () => p.once('dialog', d => d.accept());
+  // Isolated UI cases use a test-only roster, never an application demo mode.
+  let sample = null;
+  const isolated = async route => {
+    const {action,period} = route.request().postDataJSON();
+    if (action === 'read' && !period) return route.fulfill({json:{draft:sample && {data:sample,selected:2,revision:0}}});
+    if (['snapshot','save'].includes(action)) return route.fulfill({json:{draft:{revision:1,saved:new Date().toISOString()}}});
+    return route.continue();
+  };
+  await p.route('**/api/draft',isolated);
+  await require('./crew-entry.cjs')({p,base,ready,shot,more});
+  sample = structuredClone(require('./fixtures/month.json'));
+  sample.crew[7].crewId = 'TEST-ID-8';
   if (process.env.OM35_SCHEDULE_ONLY) {
     await require('./schedule.cjs')({p,base,ready,more,shot,row});
     return assert.deepEqual(errors,[]);
@@ -60,6 +72,7 @@ async function run(browser, base) {
   if (process.env.OM35_RANGE_ONLY) return assert.deepEqual(errors, []);
   await p.goto(base);
   await ready();
+  await p.unroute('**/api/draft',isolated);
   assert.match(await p.textContent('#summary-pill'), /10 项违规.*7 人/);
   const cases = require('./fixtures/input.json');
   const contract = await p.evaluate(async fixtures => {
@@ -385,13 +398,13 @@ async function run(browser, base) {
   await p.click('#crew-form button[type=submit]');
   assert.match(await p.textContent('#crew-error'), /晚于/);
   await p.selectOption('#f-endSlot','38');
-  await p.fill('#f-crewId','DEMO-ID-8');
+  assert.equal(await p.locator('#f-crewId').count(),0);
   await p.click('#crew-form button[type=submit]');
   await ready();
   assert.equal(await p.locator('td.cell').count(),13);
   assert.equal(await p.locator('[data-remark-day]').count(),1);
   assert.equal(await dayRow(1).locator('.daily-overtime').textContent(), '—');
-  // Guarantee a nonempty target even with the anonymous demo's blank remarks.
+  // Guarantee a nonempty target.
   await first.focus();
   await p.keyboard.press('X');
   await checkHours(17);
@@ -407,7 +420,7 @@ async function run(browser, base) {
   assert.equal(await p.locator('td.cell').count(),13);
   assert.equal(await p.locator('.inactive-slot').count(),35);
   await p.click('#btn-edit');
-  assert.equal(await p.inputValue('#f-crewId'),'DEMO-ID-8');
+  assert.equal(await p.evaluate(async () => (await import('/js/core/store.js')).crew().crewId),'TEST-ID-8');
   await p.keyboard.press('Escape');
   console.log('PASS partial-day validation, prefill and restored service range');
 
@@ -444,11 +457,12 @@ async function run(browser, base) {
   assert.equal(await p.locator('.window-cell').count(), 8);
   console.log('PASS cross-month saved drafts, both sides and clipped highlights');
 
+  await p.route('**/api/draft',isolated);
   // CSS viewport sizes include 1920x1080 at 125% and 150%, and small displays.
   for (const [width, height, minimum] of [[1920,1080,30],[1920,920,30],[1536,864,17],[1440,1000,22],
     [1366,768,24],[1280,720,21],[1093,614,17],[1024,768,24],[900,700,0],[390,844,0]]) {
     await p.setViewportSize({ width, height });
-    await p.goto(base + '/?demo=1');
+    await p.goto(base);
     await ready();
     if (width === 390) await shot('phone-roster');
     const rects = await p.evaluate(() => {
@@ -475,7 +489,7 @@ async function run(browser, base) {
           rect('td.daily-overtime').right <= rect('td.daily-remark').left + 1;
       }));
       if (height === 920) {
-        // Exercise real editing in the isolated demo, including a full month.
+        // Exercise real editing in the isolated fixture, including a full month.
         await roster.nth(2).click();
         await p.click('#btn-remarks');
         await p.click('#remarks-clear-btn');
@@ -527,17 +541,11 @@ async function run(browser, base) {
   }
   // Exercise the maximum roster with an isolated sample; analysis and export
   // still use the real Python service, including the full workbook template.
-  await p.route('**/api/bootstrap', async route => {
-    const response = await route.fetch();
-    const json = await response.json();
-    const sample = json.sample;
-    sample.crew = Array.from({ length: 80 }, (_, i) => ({
-      ...sample.crew[0], name: 'TEST ' + (i + 1), sheet: 'W' + (i + 1)
-    }));
-    await route.fulfill({ response, json });
-  });
+  sample.crew = Array.from({length:80}, (_,i) => ({
+    ...sample.crew[0], name:'TEST ' + (i+1), sheet:'W' + (i+1)
+  }));
   await p.setViewportSize({ width: 1093, height: 614 });
-  await p.goto(base + '/?demo=1');
+  await p.goto(base);
   await ready();
   assert(await p.isDisabled('#btn-add-crew'));
   await roster.last().click();
@@ -560,6 +568,7 @@ async function run(browser, base) {
   await roster.first().click();
   assert.equal(await row(1), before);
   console.log('PASS 80 people, last row selection, isolated edit, full export');
+  await p.unroute('**/api/draft',isolated);
   const last = await p.evaluate(async () => (await (await fetch('/api/draft', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OM35-Draft': '1' },
     body: JSON.stringify({ action: 'read' })

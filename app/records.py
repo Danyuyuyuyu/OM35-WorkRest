@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import calendar
-import json
 import math
 import re
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from app.constants import CREW_FIELDS, EVENT_FIELDS, MAX_CREW, MAX_EVENTS, MAX_REMARK, SHIP_FIELDS
@@ -15,10 +13,6 @@ from app.page1 import Page1Error, normalize_page1
 SLOTS_PER_DAY = 48
 SHEET_INVALID = re.compile(r"[\[\]:*?/\\]")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SAMPLE_PATH = ROOT / "app" / "assets" / "sample.json"
-
-
 class ValidationError(ValueError):
     """Raised when submitted state cannot be accepted."""
 
@@ -307,14 +301,6 @@ def normalize_state(raw: Any) -> dict[str, Any]:
         "page1": page1,
         "crew": crew,
     }
-
-
-def load_sample(path: str | Path | None = None) -> dict[str, Any]:
-    """Return the bundled original workbook sample in canonical form."""
-    source = Path(path) if path is not None else DEFAULT_SAMPLE_PATH
-    with source.open("r", encoding="utf-8") as handle:
-        raw = json.load(handle)
-    return normalize_state(raw)
 
 
 def halfhour_label(offset: int) -> str:

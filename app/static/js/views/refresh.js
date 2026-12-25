@@ -30,6 +30,13 @@ export function refreshAnalysisUI() {
 
 export function renderAll(options) {
   syncHeaderInputs();
+  const empty = !state.data.crew.length;
+  $('#empty-month').hidden = !empty;
+  $('.workspace').hidden = $('.statusbar').hidden = empty;
+  for (const id of ['mode-entry','mode-review','btn-clear','btn-history','btn-page1']) {
+    $('#' + id).disabled = empty;
+  }
+  if (empty) return;
   refreshWorkspace(true, options);
 }
 
@@ -38,7 +45,6 @@ export function selectCrew(index, opts) {
   if (!state.data || index < 0 || index >= state.data.crew.length) return;
   const changed = state.selected !== index;
   state.selected = index;
-  state.autoPick = false;
   if (options.filter) state.reasonsFilter = options.filter;
   refreshWorkspace(true);
   const gs = $('#grid-scroll');

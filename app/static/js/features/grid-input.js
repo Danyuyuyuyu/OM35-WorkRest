@@ -34,8 +34,9 @@ export function bindGridInput() {
     clipInfo.hidden = !item;
     if (item) {
       clipInfo.dataset.mode = item.cut ? 'cut' : 'copy';
-      clipInfo.textContent = (item.cut ? tr('待剪切', 'Cut pending') : tr('已复制', 'Copied'))+' · '+item.person.sheet+' · '+
-        height(item.range)+tr(' 行 × ',' rows × ')+width(item.range)+tr(' 列 · Esc 取消',' columns · Esc to cancel');
+      clipInfo.textContent = (item.cut ? tr('待剪切', 'Cut pending') : tr('已复制', 'Copied')) +
+        ' · ' + rangeLabel(item.range) + ' · ' + height(item.range)*width(item.range) +
+        tr(' 格 · Esc 取消',' cells · Esc to cancel');
       clipInfo.title = clipInfo.textContent;
     }
     outline.hidden = !item || item.person !== person;
@@ -57,11 +58,21 @@ export function bindGridInput() {
     return (tip && gridCellAt(tip.d,tip.s)) || $('td.cell[tabindex="0"]',table);
   }
   function pointAt(p) { return gridCellAt(p.d,p.s); }
+  function rangeLabel(r) {
+    const day = r.top === r.bottom ? String(r.top) : r.top + '–' + r.bottom;
+    return tr(day + ' 日', (r.top === r.bottom ? 'Day ' : 'Days ') + day) +
+      '  ' + slotLabel(r.left) + '–' + slotLabel(r.right + 1);
+  }
   function label() {
     if (!ranges.length) return '';
-    if (ranges.length > 1) return ranges.length+tr(' 个区域',' areas');
+    if (ranges.length > 1) return ranges.length + tr(' 个区域', ' areas');
     const r = ranges[0];
-    return tr('',r.top === r.bottom ? 'Day ' : 'Days ')+r.top+(r.bottom === r.top ? '' : '–'+r.bottom)+tr(' 日 · ',' · ')+slotLabel(r.left)+'–'+slotLabel(r.right+1);
+    const top = Math.max(r.top, person.startDay);
+    const bottom = Math.min(r.bottom, person.endDay);
+    if (top !== bottom) return rangeLabel({...r, top, bottom});
+    return rangeLabel({top, bottom,
+      left: top === person.startDay ? Math.max(r.left,person.startSlot) : r.left,
+      right: bottom === person.endDay ? Math.min(r.right,person.endSlot-1) : r.right});
   }
   function openMenu(x,y) {
     if (!keys.size) return;
@@ -88,7 +99,6 @@ export function bindGridInput() {
   function stats() {
     handle.title = tr('拖动以重复填充工时','Drag to repeat hours');
     status.hidden = !keys.size;
-    $('.legend').hidden = !!keys.size;
     let work = 0, overtime = 0;
     for (const key of keys) {
       const mark = person.marks[Math.floor(key/48)-1][key%48];
@@ -97,7 +107,7 @@ export function bindGridInput() {
     }
     renderSelection(keys,ranges,work,overtime);
     if (!keys.size) return;
-    status.textContent = label()+'  ·  '+keys.size+tr(' 格  ·  工作 ',keys.size === 1 ? ' cell  ·  Work ' : ' cells  ·  Work ')+work/2+tr('h  加班 ','h  OT ')+overtime/2+tr('h  休息 ','h  Rest ')+(keys.size-work)/2+'h';
+    status.textContent = label() + '  ·  ' + keys.size + tr(' 格',keys.size === 1 ? ' cell' : ' cells');
   }
   // A deliberate jump must not leave an unrelated edit target active.
   // Restore it on return only if the user did not start a new selection.
@@ -297,7 +307,6 @@ export function bindGridInput() {
     const r = header(e.target);
     if ((!td && !r) || drag || !e.isPrimary || e.button !== 0 || e.pointerType === 'touch') return;
     e.preventDefault();
-    state.autoPick = false;
     grid.setPointerCapture(e.pointerId);
     if (r) {
       const start = byHeader(r,e.shiftKey,e.ctrlKey || e.metaKey);

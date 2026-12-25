@@ -9,7 +9,7 @@ module.exports = async function recovery(browser, base, temp) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const ready = () => page.waitForSelector('#btn-export:enabled');
-  const saved = () => page.waitForFunction(() => document.querySelector('#draft-status').textContent.startsWith('已保存到本机'));
+  const saved = () => page.waitForFunction(() => document.querySelector('#draft-status').textContent.startsWith('已保存 '));
   const confirm = text => page.once('dialog',d => d.accept(text));
   const menu = async id => {
     await page.click('#more summary');
@@ -23,6 +23,13 @@ module.exports = async function recovery(browser, base, temp) {
   };
   const row = text => page.locator('.recovery-row').filter({hasText:text}).first();
   await page.goto(base);
+  await page.waitForSelector('#empty-month:visible,#btn-export:enabled');
+  if (await page.isVisible('#empty-month')) {
+    await page.click('#empty-add');
+    await page.fill('#f-name','TEST CREW');
+    await page.click('#crew-form [type=submit]');
+    await saved();
+  }
   await ready();
   const attempts = [];
   let denyCheckpoint = false;

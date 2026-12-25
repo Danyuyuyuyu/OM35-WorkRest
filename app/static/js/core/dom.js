@@ -17,7 +17,6 @@ export function fmtH(value) {
 }
 
 export function timeHM(d) { return PAD(d.getHours()) + ':' + PAD(d.getMinutes()); }
-export function timeHMS(d) { return PAD(d.getHours()) + ':' + PAD(d.getMinutes()) + ':' + PAD(d.getSeconds()); }
 
 export function prefersReducedMotion() {
   return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);

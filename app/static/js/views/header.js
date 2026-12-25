@@ -4,10 +4,10 @@ import { $, esc } from '../core/dom.js';
 import { state, boot } from '../core/store.js';
 
 export function fillYearOptions() {
-  const sampleYear = Number(boot.sample.year) || new Date().getFullYear();
+  const activeYear = Number(state.data?.year || boot.today.year) || new Date().getFullYear();
   const nowYear = new Date().getFullYear();
-  const minYear = Math.min(2020, sampleYear, nowYear);
-  const maxYear = Math.max(2035, sampleYear, nowYear);
+  const minYear = Math.min(2020, activeYear, nowYear);
+  const maxYear = Math.max(2035, activeYear, nowYear);
   const sel = $('#year');
   let html = '';
   for (let y = minYear; y <= maxYear; y += 1) html += `<option value="${y}">${y}${tr(' 年','')}</option>`;

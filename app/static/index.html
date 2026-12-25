@@ -38,14 +38,13 @@
     <symbol id="paste" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H4v16h16V5h-4M8 12h8M8 16h5"/></symbol>
     <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14"/></symbol>
-    <symbol id="launch" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6M14 4h6v6M20 4 10 14"/></symbol>
     <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
   </defs></svg>
   <div id="app" class="app" inert>
     <header class="topbar">
       <div class="brand"><svg><use href="#mark"/></svg>OM 35 <small>工时记录</small></div>
       <details class="vessel">
-        <summary title="编辑船舶信息"><svg><use href="#ship"/></svg><span id="ship-label"></span>⌄</summary>
+        <summary title="编辑船舶信息"><svg><use href="#ship"/></svg><span id="ship-label"></span><svg class="vessel-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg></summary>
         <div class="pop">
           <label>船名<input id="ship-name" spellcheck="false"></label>
           <label>IMO 编号<input id="ship-imo" spellcheck="false"></label>
@@ -74,7 +73,6 @@
             <div class="more-heading" id="more-tools">工具与帮助</div>
             <button id="btn-page1" aria-haspopup="dialog"><svg><use href="#calendar"/></svg>排班设置</button>
             <button id="btn-rules" aria-haspopup="dialog"><svg><use href="#book"/></svg><span></span></button>
-            <a href="/?demo=1" target="_blank" rel="noopener" id="btn-sample"><svg><use href="#launch"/></svg>新窗口查看示例</a>
           </div>
           <div class="more-group" role="group" aria-labelledby="more-display">
             <div class="more-heading" id="more-display">显示设置</div>
@@ -98,7 +96,17 @@
         </div>
       </details>
     </header>
-    <div class="workspace">
+    <section id="empty-month" hidden>
+      <svg aria-hidden="true"><use href="#ship"/></svg>
+      <h2>开始记录本月工时</h2>
+      <p>选择年月，填写船舶信息。添加第一名船员后自动保存。</p>
+      <div>
+        <button class="btn btn-outline" id="empty-ship">船舶设置</button>
+        <button class="btn btn-primary" id="empty-add">添加人员</button>
+      </div>
+      <button id="empty-import">从备份恢复</button>
+    </section>
+    <div class="workspace" hidden>
       <aside>
         <div class="rail-head"><span class="rail-title">船员名单 <span id="crew-count"></span></span>
           <button id="btn-add-crew" aria-label="添加船员">＋</button>
@@ -186,15 +194,21 @@
         </section>
       </main>
     </div>
-    <footer class="statusbar">
-      <button id="draft-status" aria-live="polite"></button>
-      <span id="save-state"><span class="save-text"></span></span>
-      <span class="grow"></span>
-      <span id="clipboard-info" role="status" hidden></span>
-      <span id="cursor-info"></span>
-      <span id="selection-info" hidden></span><span class="legend">30 分钟/格 · 框选后右键操作</span>
-      <span id="analysis-time" role="status"></span>
-      <button id="review-open">全船复核 ›</button>
+    <footer class="statusbar" hidden>
+      <div class="status-save">
+        <button id="draft-status" aria-live="polite"></button>
+        <span id="save-state"><span class="save-text"></span></span>
+      </div>
+      <div class="status-context">
+        <span id="clipboard-info" role="status" hidden></span>
+        <span id="selection-info" hidden></span>
+        <span id="cursor-info"></span>
+        <span class="legend">30 分钟/格 · 框选后右键操作</span>
+      </div>
+      <div class="status-review">
+        <span id="analysis-time" role="status"></span>
+        <button id="review-open">全船复核 ›</button>
+      </div>
     </footer>
   </div>
 
@@ -318,57 +332,47 @@
   <dialog id="crew-dialog" class="modal" aria-labelledby="crew-dialog-title">
     <form id="crew-form" class="modal-form" novalidate>
       <header class="modal-head">
-        <div>
-          <p class="eyebrow" id="crew-dialog-eyebrow">ROSTER · 人员</p>
-          <h3 id="crew-dialog-title">添加人员</h3>
-        </div>
+        <h3 id="crew-dialog-title">添加人员</h3>
+        <span id="crew-period"></span>
         <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
       </header>
       <div class="modal-body">
-        <div class="form-grid">
-          <label class="form-field">
-            <span>职位 <em>Rank</em></span>
-            <input id="f-rank" type="text" list="rank-list" autocomplete="off" placeholder="如 MASTER / AB / OS">
+        <div class="crew-info">
+          <label class="form-field"><span>姓名</span>
+            <input id="f-name" autocomplete="off" spellcheck="false" placeholder="船员姓名">
+          </label>
+          <label class="form-field"><span>职位</span>
+            <input id="f-rank" list="rank-list" autocomplete="off" placeholder="如 MASTER / AB / OS">
             <datalist id="rank-list"></datalist>
           </label>
-          <label class="form-field">
-            <span>姓名 <em>Name</em></span>
-            <input id="f-name" type="text" autocomplete="off" placeholder="船员姓名">
-          </label>
-          <label class="form-field form-field-wide">
-            <span>工作表名 <em>Worksheet</em></span>
-            <input id="f-sheet" type="text" autocomplete="off" placeholder="导出 Excel 中的页签名称">
-            <small>每人一张工作表；名称在文件内必须唯一，不能包含 : \ / ? * [ ] 等字符，也不能用 PAGE 1 / PAGE 3。</small>
-          </label>
-          <label class="form-field form-field-wide">
-            <span>船员编号 <em class="crew-id-hint">跨月匹配 · 选填</em></span>
-            <input id="f-crewId" autocomplete="off" placeholder="未填时按唯一姓名匹配，相邻月份应保持一致">
-          </label>
-          <label class="form-field">
-            <span>本月起始日（含）</span>
-            <select id="f-startDay"></select>
-            <select id="f-startSlot" aria-label="起始时刻"></select>
-          </label>
-          <label class="form-field">
-            <span>本月截止日（含）</span>
-            <select id="f-endDay"></select>
-            <select id="f-endSlot" aria-label="截止时刻"></select>
-          </label>
-          <label class="form-field form-field-wide">
-            <span>值班 <em>WatchKeeper</em></span>
-            <select id="f-watch">
-              <option value="0">N — 不值班</option>
-              <option value="1">Y — 值班</option>
-            </select>
-          </label>
+          <div class="form-field">
+            <span id="watch-label">值班</span>
+            <div class="watch-choices" role="radiogroup" aria-labelledby="watch-label">
+              <label><input type="radio" name="watch" id="f-no-watch" value="0" checked><span>不值班</span></label>
+              <label><input type="radio" name="watch" id="f-watch" value="1"><span>值班</span></label>
+            </div>
+          </div>
         </div>
-        <p class="form-hint">按上下船时间选择本月有效范围，含起始时刻，不含截止时刻。范围外的工时和备注只保留在草稿中，不计入检查或导出。更换船员请新增人员，避免沿用原记录。</p>
-        <div id="crew-error" class="form-error" hidden></div>
+        <section class="crew-tour">
+          <div><strong>本月在船时间</strong><button type="button" id="crew-full">恢复整月</button></div>
+          <div class="crew-times">
+            <label class="form-field"><span>起始日期</span><select id="f-startDay"></select></label>
+            <label class="form-field"><span>起始时间</span><select id="f-startSlot"></select></label>
+            <label class="form-field"><span>截止日期</span><select id="f-endDay"></select></label>
+            <label class="form-field"><span>截止时间</span><select id="f-endSlot"></select></label>
+          </div>
+          <small>含起始时刻，不含截止时刻。范围外的工时仅保留在草稿中。</small>
+        </section>
+        <label class="form-field"><span>Excel 工作表名</span>
+          <input id="f-sheet" autocomplete="off" placeholder="导出 Excel 中的页签名称">
+        </label>
+        <div id="crew-error" class="form-error" role="alert" hidden></div>
       </div>
       <footer class="modal-foot">
         <button type="button" id="crew-delete" class="btn btn-small btn-outline-danger">删除人员</button>
         <span class="spacer"></span>
         <button type="button" class="btn btn-outline" data-close>取消</button>
+        <button type="button" class="btn btn-outline" id="crew-next">保存并继续添加</button>
         <button type="submit" class="btn btn-primary">保存</button>
       </footer>
     </form>

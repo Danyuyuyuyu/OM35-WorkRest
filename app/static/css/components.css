@@ -33,7 +33,7 @@ main {
 .topbar summary:hover, .topbar details[open] summary { background: var(--paper); color: var(--accent); }
 .topbar details { position: relative; }
 .vessel { min-width: 0; }
-.vessel summary { width: 100%; gap: 9px; font-size: 15px; }
+.vessel summary { display: flex; align-items: center; width: 100%; gap: 8px; font-size: 15px; }
 .vessel summary svg { color: var(--accent); width: 21px; height: 21px; }
 #ship-label { max-width: 20vw; overflow: hidden; text-overflow: ellipsis; }
 .period { border-left: 1px solid var(--line); padding-left: 8px; }
@@ -252,7 +252,23 @@ html.folded:lang(en) .summary-short { font-size: 11px; white-space: normal; }
 #entry-review.is-bad { color: var(--red); background: var(--red-bg); }
 #entry-review:hover { border-color: currentColor; }
 
-.statusbar { background: var(--paper); color: var(--muted); height: var(--foot-h); flex: none; padding: 0 12px; gap: 18px; font-size: 12px; border-top: 1px solid var(--line); white-space: nowrap; }
+.statusbar {
+  display: grid; grid-template-columns: 1fr minmax(0,auto) 1fr; align-items: center;
+  background: var(--paper); color: var(--muted); height: var(--foot-h); flex: none;
+  font-size: 13px; font-variant-numeric: tabular-nums; border-top: 1px solid var(--line);
+  padding: 0 12px; gap: 16px; white-space: nowrap;
+}
+.status-save, .status-review { display: flex; align-items: center; gap: 14px; }
+.status-review { justify-content: flex-end; }
+#draft-status { min-width: 110px; justify-content: start; }
+:lang(en) #draft-status { min-width: 120px; }
+#save-state, #review-open::before { border-left: 1px solid var(--line-strong); }
+#save-state { padding-left: 14px; }
+#review-open { position: relative; }
+#review-open::before { content: ""; position: absolute; height: 15px; left: -6px; }
+.status-context { text-align: center; overflow: hidden; text-overflow: ellipsis; }
+#clipboard-info:not([hidden]) ~ span, #selection-info:not([hidden]) ~ span,
+#cursor-info:not(:empty) ~ .legend { display: none; }
 #analysis-time { flex: none; min-width: 115px; text-align: right; font-variant-numeric: tabular-nums; }
 #analysis-time.is-busy { color: var(--accent); }
 #btn-export.waiting-check { opacity: 1; cursor: progress; }
@@ -356,3 +372,11 @@ html.folded:lang(en) .summary-short { font-size: 11px; white-space: normal; }
 .fatal-mark { width: 40px; height: 40px; display: grid; place-items: center; margin: 0 auto 10px; border-radius: 50%; background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red); font-family: var(--font-num); font-weight: 800; font-size: 18px; }
 .fatal-card h2 { margin: 0 0 6px; font-family: var(--font-body); font-size: 20px; letter-spacing: .04em; color: var(--ink); }
 .fatal-card p { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.65; white-space: pre-wrap; }
+
+#empty-month { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--paper); padding: 28px; text-align: center; }
+#empty-month > svg { width: 50px; height: 50px; color: var(--accent); }
+#empty-month h2 { margin: 0; font-size: 22px; }
+#empty-month p { color: var(--muted); margin: 0 0 8px; font-size: 15px; }
+#empty-month > div { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.vessel summary .vessel-arrow { flex: none; display: block; width: 16px; height: 16px; color: currentColor; stroke-width: 1.8; }
+.vessel[open] .vessel-arrow { transform: rotate(180deg); }

@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from tests.testdata import load_sample
 from app import checker
 from app.checker import ValidationError
 from app.constants import LIMITS, RULES
@@ -362,9 +363,9 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
         self.assertEqual(checker.days_in_month(2024, 2), 29)
 
     def test_sample_is_canonical(self):
-        sample = checker.load_sample()
-        self.assertEqual(sample["ship"]["name"], "ASL HAIPHONG")
-        self.assertEqual(sample["ship"]["imo"], "9963724")
+        sample = load_sample()
+        self.assertEqual(sample["ship"]["name"], "TEST VESSEL")
+        self.assertEqual(sample["ship"]["imo"], "9000001")
         self.assertEqual(sample["year"], 2026)
         self.assertEqual(sample["month"], 11)
         self.assertEqual(len(sample["crew"]), 14)
@@ -439,7 +440,7 @@ class CalendarAndValidationTests(OracleMixin, unittest.TestCase):
         self.assertEqual(planned_result, checker.check_all(base_state))
         self.assertTrue(planned_result["ok"])
         self.assertEqual(planned_result["crew"][0]["stats"]["totals"]["work"], 0.0)
-        sample = checker.load_sample()
+        sample = load_sample()
         sample_planned = copy.deepcopy(sample)
         for row in sample_planned["page1"]:
             row["sea"] = "0800-1200"
@@ -979,7 +980,7 @@ class MonthAndAggregationTests(OracleMixin, unittest.TestCase):
         })
 
     def test_sample_audit_dates_hours_and_split(self):
-        r = checker.check_all(checker.load_sample())
+        r = checker.check_all(load_sample())
         self.assertEqual((r["totalViolations"],r["crewsWithViolations"]), (10,7))
         self.assertEqual([c["rowRules"] for c in r["crew"]], [
             {"16":["R3"]},{},{"2":["R3"]},{},{"2":["R3"],"4":["R4"]},

@@ -8,7 +8,7 @@ import { scheduleAnalyze } from './analysis.js';
 import { renderReasons, setReasonsFilter, activateReason, reasonCrew, reasonAtOffset, selectRest, clearReview } from './views/reasons.js';
 import { selectCrew } from './views/refresh.js';
 import { onMonthChange, onClearHours } from './features/dataset.js';
-import { openCrewModal, submitCrewForm, updateSuggestedSheet, clearCrewError, deleteCrew } from './features/crew.js';
+import { openCrewModal, resetCrewPeriod, submitCrewForm, updateSuggestedSheet, clearCrewError, deleteCrew } from './features/crew.js';
 import { bindInlineRemarks, openRemarksModal, submitRemarks, clearRemarkInputs } from './features/remarks.js';
 import { openPage1Modal, bindSchedule } from './features/page1.js';
 import { openRules } from './rulebook.js';
@@ -165,7 +165,14 @@ export function bindEvents() {
   $('#crew-form').addEventListener('submit', submitCrewForm);
   $('#crew-form').addEventListener('input', () => clearCrewError());
   $('#f-rank').addEventListener('input', updateSuggestedSheet);
-  $('#f-name').addEventListener('input', updateSuggestedSheet);
+  $('#crew-full').onclick = resetCrewPeriod;
+  $('#crew-next').onclick = e => submitCrewForm(e, true);
+  $('#empty-add').onclick = () => openCrewModal('add');
+  $('#empty-import').onclick = () => $('#btn-backups').click();
+  $('#empty-ship').onclick = () => {
+    $('.vessel').open = true;
+    $('#ship-name').focus();
+  };
   $('#f-sheet').addEventListener('input', () => { state.sheetTouched = true; });
   $('#crew-delete').addEventListener('click', () => {
     if (state.modalMode === 'edit') deleteCrew(state.editingIndex);

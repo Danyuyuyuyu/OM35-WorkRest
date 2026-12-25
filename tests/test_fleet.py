@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.testdata import load_sample
 from app import drafts, fleet, records, recovery, services, transfer
 
 
@@ -18,7 +19,7 @@ class FleetTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "drafts.sqlite3"
         self.a, self.b = str(uuid.uuid4()), str(uuid.uuid4())
-        self.data = records.load_sample()
+        self.data = load_sample()
         self.data["crew"] = self.data["crew"][:1]
         self.data["ship"]["name"] = "A"
         self.data["crew"][0]["remarks"] = {"1":"first"}

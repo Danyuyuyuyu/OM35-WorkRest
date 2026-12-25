@@ -26,7 +26,7 @@ module.exports = async function testMenuLanguage({p,base,ready,row,shot,roster,m
     assert(b && b.x >= 0 && b.y >= 0 && b.x+b.width <= width && b.y+b.height <= height, JSON.stringify(b));
   };
   await p.setViewportSize({width:1920,height:920});
-  await p.goto(base + '/?demo=1');
+  await p.goto(base);
   await ready();
   const status = p.locator('#service-status');
   const waitStatus = text => p.waitForFunction(value =>
@@ -46,7 +46,6 @@ module.exports = async function testMenuLanguage({p,base,ready,row,shot,roster,m
   await inside(p.locator('#btn-clear'));
   await key('ArrowDown');
   assert(await p.locator('#btn-page1').evaluate(b => b === document.activeElement));
-  await key('ArrowDown');
   await key('ArrowDown');
   await key('ArrowDown');
   assert(await p.locator(language('zh-CN')).evaluate(el => el === document.activeElement));

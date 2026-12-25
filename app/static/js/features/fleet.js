@@ -4,17 +4,13 @@ import { state, boot } from '../core/store.js';
 import { requestDraft } from '../core/api.js';
 import { changeMonth } from '../core/actions.js';
 import { suggestSheet } from '../domain/roster.js';
-import { demo, period, flushDraft, backupStatus, notifySaved } from './drafts.js';
+import { period, flushDraft, backupStatus, notifySaved } from './drafts.js';
 
 const monthLabel = n => String(n).slice(0,4) + '-' + String(n).slice(4);
 const name = ship => (ship.name || tr('未命名','Unnamed')) + (ship.imo ? ' · IMO ' + ship.imo : '');
 
 export async function bindFleet() {
   const menu = $('#btn-fleet'), shortcut = $('#ship-switch');
-  if (demo) {
-    menu.hidden = shortcut.hidden = true;
-    return;
-  }
   const dlg = $('#fleet-dialog'), list = $('#fleet-list'), form = $('#fleet-form');
   const fields = $('#fleet-fields'), submit = $('#fleet-submit'), add = $('#fleet-add');
   const back = $('#fleet-back'), copy = $('#new-copy'), help = $('#fleet-help'), error = $('#fleet-error');
@@ -44,7 +40,7 @@ export async function bindFleet() {
   }
   copy.onchange = () => {
     for (const input of fields.querySelectorAll('input')) {
-      input.disabled = fields.hidden || (copy.checked && input.matches('#new-person,#new-rank'));
+      input.disabled = fields.hidden || (input === copy && !state.data.crew.length) || (copy.checked && input.matches('#new-person,#new-rank'));
     }
   };
   async function run(fn) {
@@ -133,7 +129,7 @@ export async function bindFleet() {
       const rank = $('#new-rank').value.trim(), person = $('#new-person').value.trim();
       const crew = copy.checked ? state.data.crew.map(({name,rank,crewId,sheet,watchkeeper}) =>
         ({name,rank,crewId,sheet,watchkeeper})) :
-        [{rank,name:person,sheet:suggestSheet(rank,person,-1,[],boot.input),watchkeeper:false}];
+        [{rank,name:person,sheet:suggestSheet(rank,-1,[],boot.input),watchkeeper:false}];
       const data = {year,month,ship,crew,page1:copy.checked ? state.data.page1 : boot.page1};
       const draft = await requestDraft({action:'createVessel',vesselId:crypto.randomUUID(),requestId:crypto.randomUUID(),data});
       open(draft);

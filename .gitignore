@@ -6,3 +6,6 @@ dist/
 runtime/
 .venv/
 *.log
+
+private-backups/
+*.om35bak

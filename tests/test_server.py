@@ -17,7 +17,7 @@ import urllib.request
 import openpyxl
 
 from app import server
-from app.checker import load_sample
+from tests.testdata import load_sample
 from app.page1 import default_page1
 
 
@@ -148,8 +148,8 @@ class ServerApiTests(unittest.TestCase):
             payload = json.loads(response.read())
             server_header = response.headers.get("Server", "")
         self.assertEqual(payload, {"ok": True, "service": "om35-workrest"})
-        self.assertEqual(server.Handler.server_version, "OM35Checker/2.11")
-        self.assertTrue(server_header.startswith("OM35Checker/2.11"))
+        self.assertEqual(server.Handler.server_version, "OM35Checker/2.12")
+        self.assertTrue(server_header.startswith("OM35Checker/2.12"))
 
     def test_static_assets(self):
         with self.get("/") as response:
@@ -219,10 +219,10 @@ class ServerApiTests(unittest.TestCase):
         ):
             self.assertEqual(self.raw_status(path), 404, path)
 
-    def test_bootstrap_returns_sample_and_catalog(self):
+    def test_bootstrap_returns_catalog_without_personal_data(self):
         with self.get("/api/bootstrap") as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["version"], "2.11.0")
+        self.assertEqual(payload["version"], "2.12.0")
         self.assertEqual(
             payload["limits"],
             {
@@ -234,9 +234,7 @@ class ServerApiTests(unittest.TestCase):
         )
         self.assertEqual(payload["page1"], default_page1())
         self.assertEqual(len(payload["page1"]), 20)
-        self.assertEqual(len(payload["sample"]["page1"]), 20)
-        self.assertEqual(len(payload["sample"]["crew"]), 14)
-        self.assertEqual(payload["sample"]["crew"][0]["sheet"], "MASTER")
+        self.assertNotIn("sample", payload)
         self.assertEqual(len(payload["ranks"]), 22)
         self.assertIn("MLC-003", payload["ruleProfile"]["basis"])
         self.assertNotIn("短休", payload["rules"]["R5"]["description"])
@@ -295,7 +293,7 @@ class ServerApiTests(unittest.TestCase):
             for day, rules in crew["rowRules"].items():
                 self.assertEqual(set(rules), anchored[day])
         jo = next(crew for crew in analysis["crew"] if crew["sheet"] == "JO")
-        self.assertEqual((jo["name"], jo["rank"], jo["ok"]), ("DENG ZHIGUO", "J/O", False))
+        self.assertEqual((jo["name"], jo["rank"], jo["ok"]), ("PERSON 05", "J/O", False))
         self.assertEqual(jo["rowRules"], {"2": ["R3"], "4": ["R4"]})
         self.assertEqual(len(jo["violations"]), 2)
         violation = jo["violations"][1]
@@ -537,7 +535,7 @@ class ServerApiTests(unittest.TestCase):
         self.assertIn("API TEST", wb["PAGE 1"]["B7"].value)
         self.assertIn("9876543", wb["PAGE 1"]["X7"].value)
         self.assertIn("PANAMA", wb["PAGE 1"]["AT7"].value)
-        self.assertEqual(wb["MASTER"]["AM5"].value, "WANG XIQIN")
+        self.assertEqual(wb["MASTER"]["AM5"].value, "PERSON 01")
         self.assertEqual(wb["MASTER"]["B5"].value, " API TEST")
         self.assertEqual(len(wb["PAGE 3"]._images), 1)
 

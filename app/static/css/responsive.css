@@ -6,7 +6,7 @@
 .compact .roster-item { height: 34px; font-size: 12px; }
 .compact .toolbar button { height: 29px; }
 .compact #schedule-grid { font-size: 12px; }
-.compact .day-inner { gap: 4px; }
+.compact .day-inner { gap: 3px; }
 .compact .panel-block { padding: 12px; }
 .compact .review-head { padding-block: 4px; }
 .compact #check-stats b { font-size: 13px; }
@@ -20,7 +20,7 @@
 }
 @media (min-width: 1400px) {
   .topbar .modes { position: absolute; left: 50%; transform: translateX(-50%); }
-  .topbar .vessel { max-width: calc(50vw - var(--rail) - 340px); }
+  .topbar .vessel { max-width: calc(50vw - var(--rail) - 300px); }
   #schedule-grid { --remark-w: clamp(110px, 22vw - 198px, 262px); --cell-w: 14px; }
   .compact #schedule-grid { --cell-w: 13px; }
   .entry-selection .panel-block { min-height: 142px; }
@@ -51,7 +51,7 @@
   .panel-block { padding: 12px; }
   #schedule-grid .half-head { font-size: 10px; }
   .reason-card .reason-date { font-size: 11px; margin-left: 32px; }
-  .day-inner { gap: 2px; }
+  #schedule-grid .day-inner { gap: 2px; }
   #range-time { font-size: 18px; }
   .toolbar button { padding-inline: 5px; }
   .panel-title { gap: 4px; padding-inline: 10px; }
@@ -90,7 +90,7 @@
   #reason-detail, #reasons-body, #check-stats { flex: 1; min-width: 0; padding: 9px; }
   #check-stats .stat { font-size: 11px; }
   .reason-card { padding: 5px; }
-  .statusbar { gap: 10px; }
+  .statusbar { gap: 10px; font-size: 12px; }
 }
 @media (max-width: 1199px) {
   :root, :root.compact { --rail: 184px; --day-w: 58px; --total-w: 42px; --pad: 9px; }
@@ -116,7 +116,7 @@
   aside { position: absolute; z-index: 5; inset: 0 auto 0 0; width: 225px; box-shadow: 5px 0 15px #00132433; }
   .folded aside { box-shadow: none; }
   .brand { width: auto; padding: 0 7px; gap: 5px; background: var(--card); box-shadow: none; }
-  .brand small, .vessel summary svg, .modes svg { display: none; }
+  .brand small, .vessel summary svg:first-child, .modes svg { display: none; }
   #btn-export { min-width: 92px; padding: 0 8px; }
   .brand svg { width: 23px; }
   .modes button { width: 49px; }
@@ -144,10 +144,12 @@
   .who { grid-column: 1 / -1; flex-wrap: wrap; padding: 5px; }
   .crew-identity { width: 100%; }
   .toolbar > button { padding-inline: 5px; }
-  .statusbar { gap: 4px; padding: 0 4px; }
-  .statusbar > span:not(#analysis-time), #draft-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .statusbar { grid-template-columns: minmax(0,1fr) auto; gap: 4px; padding: 0 4px; }
+  .status-context { display: none; }
+  .status-review { gap: 6px; }
+  .statusbar #draft-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #analysis-time { min-width: 0; }
-  #cursor-info, #selection-info { display: none; }
+  #review-open::before { display: none; }
   .modal-foot { flex-wrap: wrap; }
   #reasons-panel { grid-template-rows: auto auto minmax(0,1fr); height: min(46vh,380px); }
   .panel-title { grid-area: 1 / 1 / 2 / -1; }
@@ -175,7 +177,7 @@
 
 /* The Chinese view includes English captions. Show just one label in English. */
 html:lang(en) :is(.corner small, .daily-remark small, #quick-fill kbd,
-  .form-field em:not(.crew-id-hint)) { display: none; }
+  .form-field em) { display: none; }
 html:lang(en) .brand small { letter-spacing: 0; }
 html:lang(en) .toolbar > button { font-size: 12px; }
 html:lang(en) .summary-pill { font-size: 12px; }

@@ -9,7 +9,7 @@ from typing import Any
 
 from app.constants import LIMITS, MAX_CREW, RULES
 from app.records import (EVENT_TYPES, SLOTS_PER_DAY, ValidationError, days_in_month,
-                         halfhour_label, load_sample, normalize_crew, normalize_ship, normalize_state)
+                         halfhour_label, normalize_crew, normalize_ship, normalize_state)
 
 WEEK_SLOTS = SLOTS_PER_DAY * 7
 RULE_ORDER = {code: i for i, code in enumerate(RULES)}

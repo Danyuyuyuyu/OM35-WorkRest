@@ -271,3 +271,37 @@ td.p1-hours { font: 12px var(--font-num); color: var(--muted); }
 #transfer-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 #recovery-dialog[aria-busy] { cursor: progress; }
 .recovery-row .remove-copy { color: var(--red); }
+
+/* The complete service window stays visible during both entry and editing. */
+#crew-dialog { width: min(94vw, 680px); }
+#crew-dialog .modal-head { align-items: center; padding: 15px 22px; }
+#crew-period { margin-right: auto; color: var(--muted); font-size: 14px; }
+#crew-dialog .modal-body { padding: 20px 24px; }
+#crew-dialog .modal-foot { padding: 14px 24px; flex-wrap: wrap; }
+#crew-dialog .form-field { gap: 6px; }
+#crew-dialog .form-field > span, .crew-tour strong { font-size: 14px; font-weight: 600; }
+#crew-dialog .form-field :is(input:not([type=radio]), select) { height: 40px; min-width: 0; font-size: 15px; }
+#crew-dialog .form-field .is-invalid { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }
+.crew-info, .crew-times { display: grid; gap: 14px; }
+.crew-info { grid-template-columns: 1.65fr 1fr 1.25fr; }
+:lang(en) .crew-info { grid-template-columns: 1.5fr 1fr minmax(205px,1.3fr); }
+.crew-times { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.crew-tour { margin-block: 18px; padding: 12px 0 15px; border-block: 1px solid var(--line); }
+.crew-tour > div:first-child { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+#crew-full, #empty-import { color: var(--accent); font-size: 14px; padding: 5px 8px; }
+#crew-full:hover, #empty-import:hover { background: var(--accent-bg); }
+.crew-tour small { color: var(--muted); font-size: 13px; display: block; margin-top: 10px; }
+.watch-choices { display: flex; }
+.watch-choices label { position: relative; flex: 1; cursor: pointer; }
+.watch-choices input[type=radio] { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.watch-choices span { display: grid; place-items: center; height: 40px; font-size: 14px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 6px 0 0 6px; }
+.watch-choices label + label span { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.watch-choices input:checked + span { position: relative; pointer-events: none; color: var(--accent); background: var(--accent-bg); font-weight: 650; border-color: var(--accent); }
+.watch-choices input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media(max-width:620px) {
+  #crew-dialog .crew-info, .crew-times { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .crew-info > label:first-child { grid-column: 1/-1; }
+  #crew-dialog :is(.modal-body,.modal-foot,.modal-head) { padding: 12px; }
+  #crew-dialog .modal-foot .btn { padding-inline: 10px; }
+  :lang(en) .crew-info > div { grid-column: 1/-1; }
+}

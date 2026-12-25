@@ -31,7 +31,6 @@ function commitEdit({ save = true, repaint = true, changed = null, reset = false
   state.editVersion++;
   state.dirty = true;
   state.exportedAt = null;
-  state.autoPick = false;
   if (save) queueSave();
   if (reuse) {
     state.analysisVersion = state.editVersion;
@@ -45,6 +44,7 @@ export function updateShip(field, value) {
   const ship = { ...state.data.ship, [field]: value };
   if (!fits({ ...state.data, ship })) return false;
   state.data.ship = ship;
+  if (!state.data.crew.length) return true;
   commitEdit({ repaint: false, changed: state.data.crew });
   return true;
 }

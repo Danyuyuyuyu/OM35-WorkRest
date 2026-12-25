@@ -4,8 +4,8 @@ import { tr } from './core/i18n.js';
 import { state } from './core/store.js';
 import { deepClone, showToast } from './core/dom.js';
 import { analyzeSnapshot } from './core/api.js';
-import { invalidateAnalysis, visibleViolations } from './analysis-state.js';
-import { renderAll, refreshAnalysisUI, selectCrew } from './views/refresh.js';
+import { invalidateAnalysis } from './analysis-state.js';
+import { renderAll, refreshAnalysisUI } from './views/refresh.js';
 import { renderCheckTime } from './views/summary.js';
 
 let analyzeTimer, progressTimer;
@@ -13,6 +13,10 @@ let forceCheck = false;
 
 export function scheduleAnalyze(delay = 260, { repaint = false, changed = null, reset = false } = {}) {
   if (!state.data) return;
+  if (!state.data.crew.length) {
+    renderAll();
+    return;
+  }
   window.clearTimeout(analyzeTimer);
   const rosterChanged = state.analysis && state.analysis.crew.length !== state.data.crew.length;
   invalidateAnalysis(reset);
@@ -53,17 +57,7 @@ async function runAnalyze(seq) {
   window.clearTimeout(progressTimer);
   state.showProgress = state.analyzing = forceCheck = false;
   state.pendingCrew.clear();
-  const autoPick = state.autoPick;
-  state.autoPick = false;
-  const firstViolator = result.ok && result.analysis && Array.isArray(result.analysis.crew)
-    ? result.analysis.crew.findIndex((c) => visibleViolations(c && c.violations).length > 0)
-    : -1;
-  if (autoPick && firstViolator >= 0 && firstViolator !== state.selected) {
-    // On first load, "本页" should open on a person who actually has a finding.
-    selectCrew(firstViolator);
-  } else {
-    refreshAnalysisUI();
-  }
+  refreshAnalysisUI();
   if (!result.ok) showToast(tr('检查失败：', 'Check failed. ') + result.error, 'error', 5600);
   return result.ok;
 }

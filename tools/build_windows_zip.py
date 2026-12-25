@@ -15,8 +15,6 @@ Usage:
 from __future__ import annotations
 
 import hashlib
-import json
-import io
 import shutil
 import sys
 import zipfile
@@ -54,30 +52,18 @@ def _crlf(text: str) -> bytes:
     return text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
 
 
-def prepare_demo() -> None:
+def prepare_assets() -> None:
     """Keep private inputs and historical screenshots out of portable builds."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from app.workbook import sanitized_template
 
     assets = STAGE / "app" / "assets"
-    sample_path = assets / "sample.json"
-    sample = json.loads(sample_path.read_text(encoding="utf-8"))
-    private = [p["name"] for p in sample["crew"]]
-    private.extend([sample["ship"]["name"], sample["ship"]["imo"]])
-    sample["ship"] = {"name": "DEMO VESSEL", "imo": "", "flag": "LIBERIA"}
-    for i, person in enumerate(sample["crew"], 1):
-        person.update(name=f"DEMO CREW {i:02d}", sheet=f"CREW {i:02d}", crewId="", remarks={}, events=[])
-    sample_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
     template_path = assets / "template.xlsx"
     data = sanitized_template(template_path)
     template_path.write_bytes(data)
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        contents = [archive.read(n) for n in archive.namelist()]
-    contents.extend((STAGE / name).read_bytes() for name in DOCS)
-    contents.extend(p.read_bytes() for p in (STAGE / "app").rglob("*") if p.is_file())
-    if any(value and value.encode() in part for value in private for part in contents):
-        _fail("发布内容仍包含原示例个人或船舶信息")
+    if set(p.name for p in assets.iterdir()) != {"template.xlsx"}:
+        _fail("资源目录中存在非母版文件")
 
 
 def stage_package() -> None:
@@ -103,12 +89,12 @@ def stage_package() -> None:
     _copy_tree(
         ROOT / "app",
         STAGE / "app",
-        {"__pycache__", "*.pyc", ".DS_Store", "*.sqlite3*", "*.log"},
+        {"__pycache__", "*.pyc", ".DS_Store", "*.sqlite3*", "*.log", "*.om35bak", "*.xls", "sample.json"},
     )
 
     for name in DOCS:
         shutil.copy2(ROOT / name, STAGE / name)
-    prepare_demo()
+    prepare_assets()
     for name in LAUNCHERS:
         text = (ROOT / name).read_text(encoding="utf-8")
         (STAGE / name).write_bytes(_crlf(text))
@@ -127,7 +113,6 @@ def stage_package() -> None:
         STAGE / "使用说明.txt",
         STAGE / "app" / "server.py",
         STAGE / "app" / "assets" / "template.xlsx",
-        STAGE / "app" / "assets" / "sample.json",
         STAGE / "app" / "static" / "index.html",
         STAGE / "runtime" / "pythonw.exe",
         STAGE / "runtime" / "python.exe",

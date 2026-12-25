@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 
 module.exports = async function testSchedule({p,base,ready,more,shot,row}) {
   await p.setViewportSize({width:1440,height:920});
-  await p.goto(base + '/?demo=1');
+  await p.goto(base);
   await ready();
   const before = await row(1);
   const open = () => more('#btn-page1');

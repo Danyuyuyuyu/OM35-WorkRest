@@ -1,10 +1,9 @@
 import { tr } from '../core/i18n.js';
-import { $, deepClone, showToast, timeHMS } from '../core/dom.js';
+import { $, deepClone, showToast, timeHM } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { requestDraft } from '../core/api.js';
 
-export const demo = new URLSearchParams(location.search).get('demo') === '1';
-const updates = !demo && typeof BroadcastChannel !== 'undefined' ?
+const updates = typeof BroadcastChannel !== 'undefined' ?
   new BroadcastChannel('om35-month-saved') : null;
 let revision = 0;
 let savedSelection;
@@ -39,11 +38,11 @@ function status(zh, en, error = '') {
   const el = $('#draft-status');
   el.textContent = tr(zh,en);
   el.classList.toggle('is-error', !!error);
-  el.title = error || (demo ? tr('示例窗口的修改仅在当前页面有效', 'Changes stay in this demo window') : tr('按月份保存在当前 Windows 账户，点击立即保存', 'Monthly drafts are stored in your Windows account. Click to save now.'));
+  el.title = error || tr('按月份保存在当前 Windows 账户，点击立即保存', 'Monthly drafts are stored in your Windows account. Click to save now.');
 }
 
 export function readDraft(period) {
-  return demo ? null : requestDraft({ action: 'read', period, vesselId: state.vesselId });
+  return requestDraft({ action: 'read', period, vesselId: state.vesselId });
 }
 
 export function useDraft(draft) {
@@ -56,11 +55,11 @@ export function useDraft(draft) {
   if (draft) {
     status('已恢复本机草稿','Draft restored');
     if (draft.convertedSlots) window.alert(tr('旧草稿中有 ' + draft.convertedSlots + ' 个旧标记（? 或旧 B）已按空白休息处理。请核对实际工时。', `Converted ${draft.convertedSlots} legacy marks (? or old B) to blank rest. Please verify hours.`));
-  } else status(demo ? '示例窗口 · 不保存' : '编辑后自动保存',demo ? 'Demo · Not saved' : 'Autosave on edit');
+  } else status('编辑后自动保存','Autosave on edit');
 }
 
 export function queueSave() {
-  if (demo) return;
+  if (!state.data.crew.length) return;
   clearTimeout(timer);
   pending = true;
   if (conflict) return;
@@ -69,7 +68,7 @@ export function queueSave() {
 }
 
 export function unsaved() {
-  return demo ? state.dirty : pending || !!writing || !!retryWrite;
+  return pending || !!writing || !!retryWrite;
 }
 
 // Keep exactly one request in flight. An edit during a write sets pending
@@ -90,8 +89,8 @@ async function drain() {
       revision = result.revision;
       notifySaved();
       if (!pending) {
-        const time = timeHMS(new Date(result.saved));
-        status('已保存到本机 ' + time, 'Saved locally ' + time);
+        const time = timeHM(new Date(result.saved));
+        status('已保存 ' + time, 'Saved ' + time);
         backupStatus(result);
       }
     }
@@ -129,7 +128,7 @@ export function flushDraft() {
 }
 
 export function saveNow() {
-  if (demo) return Promise.resolve(true);
+  if (!state.data.crew.length) return Promise.resolve(false);
   if (conflict) {
     window.alert(lastStatus[2]);
     return Promise.resolve(false);
@@ -140,7 +139,6 @@ export function saveNow() {
 
 // Prevent a second edit between saving the current state and protecting it.
 export async function protect(kind, label = '') {
-  if (demo) return true;
   if (protecting || $('#app').inert) return false;
   protecting = true;
   const dialog = $('dialog[open]');
@@ -168,12 +166,11 @@ export function bindDrafts(onNeighborSaved) {
     const current = state.data.year * 12 + state.data.month;
     if (e.data === 'recovered' || (e.data?.vessel === state.vesselId && Math.abs(e.data.month - current) === 1)) onNeighborSaved();
   });
-  $('#draft-status').disabled = demo;
   $('#draft-status').addEventListener('click', saveNow);
   document.addEventListener('keydown', e => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return;
     e.preventDefault();
-    if (demo || e.repeat || $('#app').inert) return;
+    if (e.repeat || $('#app').inert) return;
     const modal = $('dialog[open]');
     if (modal) {
       if (['crew-dialog','remarks-dialog','page1-dialog'].includes(modal.id)) $('form', modal).requestSubmit();

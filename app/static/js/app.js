@@ -1,6 +1,6 @@
 /* Entry point: load bootstrap, seed state, wire events and start the first
    analysis. Build-free native ES modules; no framework, no external assets. */
-import { $, PAD, deepClone, showFatal } from './core/dom.js';
+import { $, deepClone, showFatal } from './core/dom.js';
 import { initLanguage, tr } from './core/i18n.js';
 import { renderAll } from './views/refresh.js';
 import { state, setBoot } from './core/store.js';
@@ -34,7 +34,7 @@ async function init() {
   let boot;
   try {
     boot = await loadBootstrap();
-    if (!boot?.input || !isPage1Rows(boot.page1) || !boot.sample || !Array.isArray(boot.sample.crew) || !boot.sample.crew.length) {
+    if (!boot?.input || !isPage1Rows(boot.page1) || !boot.today) {
       throw new Error(tr('基础数据格式不正确。', 'Invalid startup data.'));
     }
   } catch (err) {
@@ -44,32 +44,27 @@ async function init() {
   }
   setBoot(boot);
   for (const [prefix, fields] of [['f', boot.input.crewFields], ['ship', boot.input.shipFields]]) {
-    for (const [key, size] of Object.entries(fields)) $('#' + prefix + '-' + key).maxLength = size;
+    for (const [key, size] of Object.entries(fields)) {
+      const input = $('#' + prefix + '-' + key);
+      if (input) input.maxLength = size;
+    }
   }
   function loadLabels() {
     fillYearOptions();
     fillMonthOptions();
     populateRuleFilter();
     $('#btn-rules span').textContent = $('#rules-title').textContent = tr('规则 ' + rulesLabel() + ' 说明','Rules ' + rulesLabel());
-    $('#btn-sample').title = tr('在独立窗口打开示例','Open demo in a new window') + ' · ' + boot.sample.ship.name + ' / ' + boot.sample.year + '-' + PAD(boot.sample.month);
     renderFoldButton();
   }
   loadLabels();
   populateRankDatalist();
 
-  state.data = deepClone(boot.sample);
-  state.data.page1 = deepClone(boot.page1);
-  state.data.crew.forEach((c) => {
-    c.remarks = c.remarks || {};
-    c.marks = Array.isArray(c.marks) ? c.marks : [];
-  });
-  state.selected = 2 < state.data.crew.length ? 2 : 0;
+  state.data = { ...boot.today, ship: {name:'', imo:'', flag:'', updated:''}, crew: [], page1:deepClone(boot.page1) };
   state.reasonsFilter = 'selected';
   try {
     await bindFleet();
     const draft = await readDraft();
     restoreDraft(draft);
-    state.autoPick = !draft;
     state.dirty = !!draft;
   } catch (error) {
     $('#fatal-backups').hidden = false;

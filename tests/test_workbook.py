@@ -21,6 +21,7 @@ from unittest import mock
 
 from openpyxl import load_workbook
 
+from tests.testdata import load_sample
 from app import checker, workbook
 from app.checker import ValidationError
 from app.page1 import default_page1
@@ -96,7 +97,7 @@ def make_state(*, ship=None, year=2026, month=11, crew=None):
 
 
 def sample_state():
-    return copy.deepcopy(checker.load_sample())
+    return copy.deepcopy(load_sample())
 
 
 def build_package(state):
@@ -696,7 +697,7 @@ class SampleExportTests(unittest.TestCase):
             with self.subTest(sheet=person["sheet"]):
                 ws = self.wb[person["sheet"]]
                 self.assertEqual(ws["B5"].value, " " + ship["name"])
-                self.assertEqual(ws["Q5"].value, 9963724)
+                self.assertEqual(ws["Q5"].value, 9000001)
                 self.assertIsInstance(ws["Q5"].value, int)
                 self.assertEqual(ws["AA5"].value, person["rank"])
                 self.assertEqual(ws["AM5"].value, person["name"])
@@ -1157,7 +1158,7 @@ class DynamicRosterTests(unittest.TestCase):
         co["sheet"] = "CO"
         master = copy.deepcopy(by_name["MASTER"])
         master["sheet"] = " master "
-        xing = copy.deepcopy(by_name["AB XING"])
+        xing = copy.deepcopy(by_name["AB 8"])
         xing["sheet"] = " AB xing "
         sample["crew"] = [co, master, xing]
         raw, package = build_package(sample)
@@ -1216,8 +1217,8 @@ class DynamicRosterTests(unittest.TestCase):
             self.assertEqual(len(defined_names(package)), 45)
             self.assertEqual(selection_info(package), (["1"], ["MASTER"]))
             self.assertEqual(wb.active.title, "MASTER")
-            self.assertEqual(print_range(wb["DC DUAN"]), PRINT_AREA)
-            self.assertEqual(title_rows(wb["DC DUAN"]), PRINT_TITLES)
+            self.assertEqual(print_range(wb["DC 13"]), PRINT_AREA)
+            self.assertEqual(title_rows(wb["DC 13"]), PRINT_TITLES)
             self.assertEqual(len(defined_names(package)), 15 * 3)
             records = {record["name"]: record for record in workbook_sheets(package)}
             for index, name in enumerate(expected[1:-1], start=1):
@@ -1244,7 +1245,7 @@ class DynamicRosterTests(unittest.TestCase):
         try:
             wb = load_workbook(io.BytesIO(raw))
             expected = ["PAGE 1"] + [person["sheet"] for person in sample["crew"]] + ["PAGE 3"]
-            self.assertEqual(expected, ["PAGE 1", "MASTER", "CO", "2O", "3O", "JO", "BSN", "AB HE", "EXTRA ONE", "AB XING", "AB DING", "AB QI", "OS ZHANG", "DC ZHANG", "DC DUAN", "COOK", "EXTRA TWO", "PAGE 3"])
+            self.assertEqual(expected, ["PAGE 1", "MASTER", "CO", "2O", "3O", "JO", "BSN", "AB 7", "EXTRA ONE", "AB 8", "AB 9", "AB 10", "OS 11", "DC 12", "DC 13", "COOK", "EXTRA TWO", "PAGE 3"])
             self.assertEqual(len(sample["crew"]), 16)
             self.assertEqual(wb.sheetnames, expected)
             assert_package_consistent(self, package)
@@ -1321,7 +1322,7 @@ class DynamicRosterTests(unittest.TestCase):
             self.assertIsNone(ws1["BC9"].value)
             # Named sheets keep their own person's data even when extra crews
             # are interleaved and every worksheet is a fresh clone.
-            self.assertEqual(wb["AB HE"]["AM5"].value, next(p["name"] for p in sample["crew"] if p["sheet"] == "AB HE"))
+            self.assertEqual(wb["AB 7"]["AM5"].value, next(p["name"] for p in sample["crew"] if p["sheet"] == "AB 7"))
             self.assertEqual(wb["COOK"]["AM5"].value, next(p["name"] for p in sample["crew"] if p["sheet"] == "COOK"))
             self.assertEqual(wb["EXTRA ONE"]["AM5"].value, extra1["name"])
             self.assertEqual(wb["EXTRA TWO"]["AM5"].value, extra2["name"])
@@ -1476,9 +1477,9 @@ class Page1ExportTests(unittest.TestCase):
 class ApiAndFilenameTests(unittest.TestCase):
     def test_export_filename_contract(self):
         state = sample_state()
-        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_ASL_HAIPHONG.xlsx")
-        state["ship"]["name"] = "M/V ASL / HAIPHONG (2026)"
-        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_M_V_ASL_HAIPHONG_2026.xlsx")
+        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_TEST_VESSEL.xlsx")
+        state["ship"]["name"] = "M/V TEST / VESSEL (2026)"
+        self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11_M_V_TEST_VESSEL_2026.xlsx")
         state["ship"]["name"] = ""
         self.assertEqual(workbook.export_filename(state), "OM35_工时检查_2026-11.xlsx")
 

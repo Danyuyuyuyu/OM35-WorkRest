@@ -15,7 +15,6 @@ export const SHEET_BASE = {
   'AB1': 'AB1', 'AB2': 'AB2', 'AB3': 'AB3', 'FITTER': 'FITTER',
   'OLR': 'OLR', 'E/C1': 'EC1', 'E/C2': 'EC2', 'C/COOK': 'COOK', 'COOK': 'COOK'
 };
-const NAME_BASES = new Set(['AB', 'OS', 'DC']);
 const SHEET_INVALID = /[\\/:*?\[\]]/;
 
 export function rankAbbr(rank, sheet) {
@@ -36,20 +35,14 @@ function fold(value, input) {
   return Array.from(value.trim(), ch => input.caseFold[ch] ?? ch).join('');
 }
 
-export function suggestSheet(rank, name, selfIndex, crewList, input) {
+export function suggestSheet(rank, selfIndex, crewList, input) {
   const base = sheetBase(rank);
   const others = (crewList || []).filter((_, i) => i !== selfIndex);
   const used = new Set(others.map((c) => fold(c.sheet || '', input)));
-  const first = String(name || '').trim().split(/\s+/).filter(Boolean)[0] || '';
-  const wantName = NAME_BASES.has(base) || ['AB1', 'AB2', 'AB3'].indexOf(base) >= 0;
-  let cand = (wantName && first) ? (base + ' ' + first).slice(0, input.crewFields.sheet) : base;
-  if (used.has(fold(cand, input))) {
-    if (first) cand = (base + ' ' + first).slice(0, input.crewFields.sheet);
-    let n = 2;
-    while (used.has(fold(cand, input)) && n <= input.maxCrew + 1) {
-      cand = (base + (first ? ' ' + first : '') + ' ' + n).replace(/\s+/g, ' ').trim().slice(0, input.crewFields.sheet);
-      n += 1;
-    }
+  let cand = base;
+  for (let n = 2; used.has(fold(cand, input)); n++) {
+    const suffix = ' ' + n;
+    cand = base.slice(0, input.crewFields.sheet - suffix.length) + suffix;
   }
   return cand;
 }

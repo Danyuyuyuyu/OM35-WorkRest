@@ -63,7 +63,7 @@ export function buildRulesHtml() {
     <div class="rulebook-list">${list}</div>
     <div class="rulebook-section"><h4>How to review</h4><ul>
     <li>Edit each crew member’s service dates and times in half-hour steps. Checks and exports exclude time outside this period. PAGE 1 is a template. Verify the actual hours on the grid.</li>
-    <li>Adjacent drafts are matched by IMO number, or by vessel name if absent. Crew are matched by ID, or by unique name when neither month has an ID. Demo windows ignore drafts.</li>
+    <li>Adjacent drafts are matched by IMO number, or by vessel name if absent. Crew are matched by ID, or by unique name when neither month has an ID.</li>
     <li>Only complete windows are checked. R3 and R4 start when work resumes after rest or if the record starts with work. The most severe finding per day and rule is shown, except R5 which lists each gap. Cross-month findings show the true start and highlight only this month.</li>
     <li>Record call-outs, emergencies, compensatory rest, clock changes and agreements under Notes &amp; events. Excel includes events. Alerts appear only on screen. Watch status does not exempt anyone. Verify flag, agreement, emergency and compensatory rest requirements manually.</li>
     </ul></div>`;
@@ -71,7 +71,7 @@ export function buildRulesHtml() {
     <div class="rulebook-list">${list}</div>
     <div class="rulebook-section"><h4>如何复核</h4><ul>
     <li>在人员编辑中设置本月起止日，可细化到半小时。范围外不检查、不导出。PAGE 1 排班仅供预填，请在网格中核对工作和休息。</li>
-    <li>正常窗口读取相邻月草稿。按 IMO 匹配船舶，无 IMO 时按船名。按船员编号匹配人员，两月均无编号时按唯一姓名匹配。示例窗口不读取草稿。</li>
+    <li>读取相邻月草稿。按 IMO 匹配船舶，无 IMO 时按船名。按船员编号匹配人员，两月均无编号时按唯一姓名匹配。</li>
     <li>只检查资料覆盖的完整窗口。R3、R4 从休息后复工开始，记录起点已在工作时也作筛查。同日同规则保留最严重一项，R5 逐段列出。跨月卡片显示真实起点，网格只高亮本月部分。</li>
     <li>在“备注与事件”登记召回、应急、补休、调钟及协议依据。自动告警只在界面显示，事件写入 Excel。全员按同一口径初筛，WatchKeeper 不豁免。请人工确认船旗、集体协议、应急及补休要求。</li>
     </ul></div>`;

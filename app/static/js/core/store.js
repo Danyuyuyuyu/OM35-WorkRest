@@ -22,7 +22,6 @@ export const state = {
   modalMode: 'add',
   editingIndex: -1,
   sheetTouched: false,
-  autoPick: false
 };
 
 export let boot = null;

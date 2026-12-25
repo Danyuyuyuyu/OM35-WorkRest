@@ -6,12 +6,16 @@ import { daysInMonth } from '../core/date.js';
 import { hasAnyMarks } from '../domain/roster.js';
 import { changeMonth, updateRecords } from '../core/actions.js';
 import { syncMonthSelects } from '../views/header.js';
-import { demo, flushDraft, readDraft, protect } from './drafts.js';
+import { flushDraft, readDraft, protect } from './drafts.js';
 
 export async function onMonthChange() {
   const year = Number($('#year').value);
   const month = Number($('#month').value);
   if (year === state.data.year && month === state.data.month) return;
+  if (!state.data.crew.length) {
+    Object.assign(state.data, {year, month});
+    return;
+  }
   syncMonthSelects();
   $('#app').inert = true;
   try {
@@ -19,7 +23,7 @@ export async function onMonthChange() {
     const draft = await readDraft(year * 100 + month);
     const action = draft ? tr('打开本机草稿（' + draft.data.ship.name + '）', `Open local draft (${draft.data.ship.name})`)
       : tr('沿用当前船舶、名单和排班，新月份的空白按休息计算', 'Keep the vessel, crew and schedule. Blank cells count as rest');
-    if (!confirm(tr(`切换到 ${year} 年 ${month} 月？\n${action}。`, `Switch to ${monthName(month)} ${year}?\n${action}.`) + (demo ? tr('\n示例窗口不会保存当前修改。', '\nDemo changes will not be saved.') : ''))) return;
+    if (!confirm(tr(`切换到 ${year} 年 ${month} 月？\n${action}。`, `Switch to ${monthName(month)} ${year}?\n${action}.`))) return;
     changeMonth(year, month, draft);
     $('#grid-scroll').scrollTo(0, 0);
     showToast(draft ? tr('已恢复该月草稿。', 'Monthly draft restored.') : tr('已建立空白月份。', 'New month created.'), 'ok');

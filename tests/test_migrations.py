@@ -6,9 +6,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from tests.testdata import load_sample
 from app.drafts import read_month, save_month
 from app.migrations import RECORD_VERSION
-from app.records import ValidationError, load_sample
+from app.records import ValidationError
 
 
 class MigrationTests(unittest.TestCase):

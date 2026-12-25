@@ -113,13 +113,13 @@ export function initDisplay() {
   // Let several preferences be adjusted together. Actions close the disclosure
   // before the dialog opens, so focus returns to a visible trigger.
   more.addEventListener('click', e => {
-    if (e.target.closest('#btn-page1, #btn-rules, #btn-clear, #btn-sample, #btn-history, #btn-backups, #btn-fleet')) closeMore();
+    if (e.target.closest('#btn-page1, #btn-rules, #btn-clear, #btn-history, #btn-backups, #btn-fleet')) closeMore();
   }, true);
   more.addEventListener('keydown', e => {
     if (!more.open || !['ArrowDown','ArrowUp','Home','End'].includes(e.key)) return;
     e.preventDefault();
     // Up/down moves between rows. Left/right selects a language within its row.
-    const items = $$('button, a, input:checked',more).filter(el => !el.hidden);
+    const items = $$('button, a, input:checked',more).filter(el => !el.hidden && !el.disabled);
     const i = items.indexOf(e.target);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length-1 :
       e.key === 'ArrowDown' ? (i+1)%items.length : (i <= 0 ? items.length-1 : i-1);

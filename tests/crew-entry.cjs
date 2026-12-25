@@ -1,0 +1,64 @@
+const assert = require('node:assert/strict');
+
+module.exports = async function freshStart({p, base, ready, shot, more}) {
+  await p.setViewportSize({width:1920,height:920});
+  await p.goto(base);
+  await p.waitForSelector('#empty-month');
+  assert.equal(await p.locator('#btn-sample,#f-crewId,.roster-item').count(),0);
+  await p.click('#empty-import');
+  await p.waitForSelector('#transfer-import:visible');
+  await p.keyboard.press('Escape');
+  await p.selectOption('#month','11');
+  await p.click('#empty-ship');
+  await p.fill('#ship-name','TEST VESSEL');
+  await p.click('#ship-done');
+  await p.click('#empty-add');
+  await p.waitForTimeout(250);
+  await shot('crew-empty');
+  assert(await p.locator('#crew-dialog').evaluate(el => el.scrollHeight<=el.clientHeight &&
+    new Set([...el.querySelectorAll('.crew-times select')].map(x=>x.offsetTop)).size===1));
+  await p.fill('#f-name','PERSON A');
+  await p.click('label:has(> #f-watch)');
+  await p.selectOption('#f-startDay','13');
+  await p.selectOption('#f-startSlot','25');
+  await p.selectOption('#f-endDay','12');
+  await p.click('#crew-next');
+  assert(await p.isVisible('#crew-error'));
+  await p.selectOption('#f-endDay','30');
+  await p.click('#crew-next');
+  assert.equal(await p.inputValue('#f-sheet'),'AB 2');
+  assert.equal(await p.inputValue('#f-name'),'');
+  assert.equal(await p.inputValue('#f-startDay'),'1');
+  assert(await p.isChecked('#f-no-watch'));
+  await p.fill('#f-name','PERSON B');
+  await p.selectOption('#f-endSlot','28');
+  await p.click('#crew-full');
+  assert.equal(await p.inputValue('#f-endSlot'),'48');
+  await p.click('#crew-form [type=submit]');
+  await ready();
+  await p.locator('.roster-item').first().click();
+  await p.click('#btn-edit');
+  assert.equal(await p.inputValue('#f-startSlot'),'25');
+  assert(await p.isChecked('#f-watch'));
+  await p.keyboard.press('Escape');
+  await more('.language-switch input[value=en]');
+  await p.locator('.roster-item').last().click();
+  const align = await p.evaluate(() => ['.dnum','.dow'].map(sel =>
+    new Set([...document.querySelectorAll(sel)].map(el=>el.getBoundingClientRect().left)).size));
+  assert.deepEqual(align,[1,1]);
+  await p.locator('td.cell').first().click();
+  await p.locator('td.cell[data-day="3"][data-slot="8"]').click({modifiers:['Shift']});
+  assert(await p.evaluate(()=>['.day-head.marked','.half-head.marked'].every(sel=>
+    [...document.querySelectorAll(sel)].every(el=>getComputedStyle(el).boxShadow==='none'))));
+  assert.match(await p.textContent('#selection-info'),/^Days 1–3 +00:00–04:30 +· +27 cells$/);
+  assert(!await p.isVisible('#cursor-info'));
+  assert(await p.isVisible('.entry-totals'));
+  await shot('grid-aligned');
+  await p.keyboard.press('Control+c');
+  await p.waitForSelector('#clipboard-info:visible');
+  assert(!await p.isVisible('#selection-info'));
+  await p.keyboard.press('Escape');
+  await more('.language-switch input[value="zh-CN"]');
+  await p.setViewportSize({width:1440,height:1000});
+  console.log('PASS blank startup, restore access, continuous entry, watch, partial service, aligned headers');
+};

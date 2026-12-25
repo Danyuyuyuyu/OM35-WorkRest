@@ -32,7 +32,7 @@
   --side: clamp(256px, 16vw, 304px);
   --top-h: 64px;
   --who-h: 54px;
-  --foot-h: 33px;
+  --foot-h: 34px;
   --selected: #e5f2ff;
   --window: #b16007;
   --ease: cubic-bezier(.2,.75,.25,1);

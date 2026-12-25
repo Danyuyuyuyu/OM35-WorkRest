@@ -39,7 +39,7 @@ function serviceMessage(text) {
   if (errors.has(text)) return errors.get(text);
   return text.replace(/^检查时发生内部错误：/, 'Internal check error. ')
     .replace(/^生成 Excel 时发生内部错误：/, 'Excel export error. ')
-    .replace(/^读取示例数据失败：/, 'Could not load sample data. ');
+    .replace(/^读取基础数据失败：/, 'Could not load startup data. ');
 }
 
 export async function errorMessage(res) {
@@ -85,7 +85,7 @@ export async function analyzeSnapshot(snapshot, vesselId, force = false) {
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (force) headers['X-OM35-Check'] = 'full';
-    if (new URLSearchParams(location.search).get('demo') !== '1') headers['X-OM35-Draft'] = '1';
+    headers['X-OM35-Draft'] = '1';
     if (vesselId) headers['X-OM35-Vessel'] = vesselId;
     const res = await fetch('/api/analyze', {
       method: 'POST', headers,

@@ -1,5 +1,5 @@
 import { protect } from './drafts.js';
-import { tr } from '../core/i18n.js';
+import { tr, monthName } from '../core/i18n.js';
 /* Crew add/edit/delete modal flow. */
 import { $, $$, showToast } from '../core/dom.js';
 import { state, crew, boot } from '../core/store.js';
@@ -18,14 +18,14 @@ export function showCrewError(err) {
   if (err.field) {
     const selector = err.field.charAt(0) === '#' ? err.field : '#f-' + err.field;
     const field = $(selector);
+    if (field && box) (field.closest('.crew-info, .crew-times') || field.closest('.form-field'))?.after(box);
     if (field) { field.classList.add('is-invalid'); field.focus(); if (field.select) { try { field.select(); } catch (_) { /* ignore */ } } }
   }
 }
 export function updateSuggestedSheet() {
   if (state.sheetTouched || !state.data) return;
   const rank = $('#f-rank').value;
-  const name = $('#f-name').value;
-  $('#f-sheet').value = suggestSheet(rank, name, state.editingIndex, state.data.crew, boot.input);
+  $('#f-sheet').value = suggestSheet(rank, state.editingIndex, state.data.crew, boot.input);
 }
 export function openCrewModal(mode) {
   if (!state.data) return;
@@ -39,13 +39,15 @@ export function openCrewModal(mode) {
   clearCrewError();
   const isAdd = state.modalMode === 'add';
   $('#crew-dialog-title').textContent = isAdd ? tr('添加人员', 'Add crew member') : tr('编辑人员', 'Edit crew member');
-  $('#crew-dialog-eyebrow').textContent = isAdd ? tr('ROSTER · 添加人员', 'ROSTER · ADD') : tr('ROSTER · 编辑人员', 'ROSTER · EDIT');
+  const {year, month} = state.data;
+  $('#crew-period').textContent = tr(year + ' 年 ' + month + ' 月', monthName(month) + ' ' + year);
+  $('#crew-next').hidden = !isAdd || state.data.crew.length + 1 >= boot.input.maxCrew;
   $('#crew-delete').hidden = isAdd;
   if (isAdd) {
     $('#f-rank').value = 'AB';
     $('#f-name').value = '';
-    $('#f-sheet').value = suggestSheet('AB', '', -1, state.data.crew, boot.input);
-    $('#f-watch').value = '0';
+    $('#f-sheet').value = suggestSheet('AB', -1, state.data.crew, boot.input);
+    $('#f-no-watch').checked = true;
     $('#crew-delete').disabled = false;
   } else {
     const c = crew();
@@ -53,7 +55,7 @@ export function openCrewModal(mode) {
     $('#f-rank').value = c.rank;
     $('#f-name').value = c.name;
     $('#f-sheet').value = String(c.sheet || '').trim();
-    $('#f-watch').value = c.watchkeeper ? '1' : '0';
+    $(c.watchkeeper ? '#f-watch' : '#f-no-watch').checked = true;
     $('#crew-delete').disabled = state.data.crew.length <= 1;
   }
   const person = isAdd ? null : crew();
@@ -63,7 +65,6 @@ export function openCrewModal(mode) {
     select.replaceChildren(...Array.from({length: 48}, (_, i) => new Option(slotLabel(i+first), i+first)));
     select.value = person?.[key] ?? (first ? 48 : 0);
   }
-  $('#f-crewId').value = person?.crewId || '';
   const dim = daysInMonth();
   for (const key of ['startDay', 'endDay']) {
     const select = $('#f-' + key);
@@ -79,22 +80,30 @@ function readCrewForm() {
     rank: $('#f-rank').value.trim(),
     name: $('#f-name').value.trim(),
     sheet: $('#f-sheet').value.trim(),
-    crewId: $('#f-crewId').value.trim(),
+    crewId: state.data.crew[state.editingIndex]?.crewId || '',
     startSlot: Number($('#f-startSlot').value),
     endSlot: Number($('#f-endSlot').value),
     startDay: Number($('#f-startDay').value),
     endDay: Number($('#f-endDay').value),
-    watchkeeper: $('#f-watch').value === '1'
+    watchkeeper: $('#f-watch').checked
   };
 }
-export function submitCrewForm(e) {
+export function resetCrewPeriod() {
+  clearCrewError();
+  $('#f-startDay').value = '1';
+  $('#f-startSlot').value = '0';
+  $('#f-endDay').value = daysInMonth();
+  $('#f-endSlot').value = '48';
+}
+export function submitCrewForm(e, again = false) {
   e.preventDefault();
   const v = readCrewForm();
   const err = validateCrew(v, { selfIndex: state.editingIndex, crew: state.data.crew }, boot.input);
   if (err) { showCrewError(err); return; }
   if (!updateCrew(state.editingIndex, v)) return;
   $('#crew-dialog').close();
-  showToast(state.modalMode === 'add' ? tr(`已添加人员：${v.name}（${v.sheet}）。`, `Added ${v.name} (${v.sheet}).`) : tr(`已更新人员：${v.name}（${v.sheet}）。`, `Updated ${v.name} (${v.sheet}).`), 'ok', 3000);
+  showToast(state.modalMode === 'add' ? tr('已添加人员。', 'Crew member added.') : tr('已更新人员。', 'Crew member updated.'), 'ok', 2000);
+  if (again) openCrewModal('add');
 }
 export async function deleteCrew(index) {
   if (!state.data) return;

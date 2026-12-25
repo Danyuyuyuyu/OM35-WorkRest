@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 module.exports = async function testWorkspace({p, base, ready, row, shot, roster, more}) {
   await p.setViewportSize({width:1920,height:920});
-  await p.goto(base + '/?demo=1');
+  await p.goto(base);
   await ready();
   await p.click('#btn-collapse');
   await p.reload();

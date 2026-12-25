@@ -131,7 +131,6 @@ export function bindInlineRemarks() {
     input.setAttribute('aria-label',tr(day+' 日备注','Note for day '+day));
     input.title = tr('回车保存并移到次日，Shift+回车移到上一日，Esc 取消', 'Enter saves and moves down. Shift+Enter moves up. Esc cancels.');
     input.value = person.remarks?.[day] || '';
-    state.autoPick = false;
     active = input;
     function finish(save) {
       if (active !== input) return;

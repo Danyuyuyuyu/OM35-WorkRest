@@ -91,8 +91,9 @@ export function renderGrid() {
   table.style.setProperty('--month-days', dim);
   let html = renderGridHead() + '<tbody>';
   for (let day = 1; day <= dim; day += 1) {
+    const dateLabel = `<span class="dnum">${PAD(day)}</span><span class="dow">${weekdayOf(day)}</span>`;
     if (day < c.startDay || day > c.endDay) {
-      html += `<tr class="day-row inactive" data-day="${day}"><th class="day-head" scope="row">${PAD(day)} ${weekdayOf(day)}</th><td colspan="48">${tr('不在记录期', 'Outside service')}</td>
+      html += `<tr class="day-row inactive" data-day="${day}"><th class="day-head" scope="row"><span class="day-inner">${dateLabel}</span></th><td colspan="48">${tr('不在记录期', 'Outside service')}</td>
         <td class="daily-total">—</td><td class="daily-overtime">—</td><td class="daily-remark"></td></tr>`;
       continue;
     }
@@ -112,7 +113,7 @@ export function renderGrid() {
       cells += `<td class="${cls}" data-day="${day}" data-slot="${slot}" tabindex="${tabindex}" aria-label="${esc(cellAriaLabel(day, slot, ch))}">${shown}</td>`;
     }
     html += `<tr class="day-row" data-day="${day}">
-        <th class="day-head" scope="row"><button class="day-inner" data-select-day="${day}" title="${tr('选中 '+day+' 日，拖动可选多天','Select day '+day+' or drag across days')}"><span class="dnum">${PAD(day)}</span><span class="dow">${weekdayOf(day)}</span><span class="dflag" aria-hidden="true"></span></button></th>${cells}
+        <th class="day-head" scope="row"><button class="day-inner" data-select-day="${day}" title="${tr('选中 '+day+' 日，拖动可选多天','Select day '+day+' or drag across days')}">${dateLabel}<span class="dflag" aria-hidden="true"></span></button></th>${cells}
         <td class="daily-total"></td><td class="daily-overtime"></td>
         <td class="daily-remark"><button type="button" data-remark-day="${day}"></button></td></tr>`;
   }

@@ -6,7 +6,8 @@ import zipfile
 
 from openpyxl import load_workbook
 
-from app.checker import ValidationError, check_all, load_sample, normalize_state
+from tests.testdata import load_sample
+from app.checker import ValidationError, check_all, normalize_state
 from app.workbook import build_workbook, sanitized_template, TEMPLATE_PATH
 
 

@@ -5,12 +5,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.testdata import load_sample
 from app import checker, constants, drafts, page1, records, services, workbook
 
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):
-        self.state = records.load_sample()
+        self.state = load_sample()
         self.state["crew"] = self.state["crew"][:2]
 
     def test_stateless_analysis_never_reads_saved_months(self):

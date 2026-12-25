@@ -1,6 +1,6 @@
 import { tr } from '../core/i18n.js';
 /* Global summary pill, save-state indicator and export button state. */
-import { $, timeHM, timeHMS, updateValue } from '../core/dom.js';
+import { $, timeHM, updateValue } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { displayAnalysis, visibleTotals, isAnalysisFresh } from '../analysis-state.js';
 import { rulesLabel } from '../rulebook.js';
@@ -39,7 +39,7 @@ export function renderCheckTime() {
   timeEl.classList.toggle('is-error', !!state.analysisError);
   const text = busy ? tr('正在检查…', 'Checking…')
     : state.analysisError ? tr('检查失败', 'Check failed')
-    : state.lastAnalyzeAt ? tr('最近检查 ', 'Last check ') + timeHMS(state.lastAnalyzeAt) : '—';
+    : state.lastAnalyzeAt ? tr('最近检查 ', 'Last check ') + timeHM(state.lastAnalyzeAt) : '—';
   if (timeEl.textContent !== text) timeEl.textContent = text;
 }
 export function syncExportButton() {
@@ -60,10 +60,10 @@ export function updateStatus() {
   const textEl = box.querySelector('.save-text');
   box.classList.remove('is-dirty', 'is-ok', 'is-busy', 'is-error');
   let cls = '';
-  let text = tr('示例数据 · 尚未导出', 'Sample · Not exported');
+  let text = tr('未导出', 'Not exported');
   if (state.exporting) { cls = 'is-busy'; text = tr('正在生成 Excel…', 'Generating Excel…'); }
-  else if (state.dirty) { cls = 'is-dirty'; text = tr('本次尚未导出', 'Not exported'); }
-  else if (state.exportedAt) { cls = 'is-ok'; text = tr('已导出 · ', 'Exported · ') + timeHM(state.exportedAt); }
+  else if (state.dirty) { cls = 'is-dirty'; text = tr('未导出', 'Not exported'); }
+  else if (state.exportedAt) { cls = 'is-ok'; text = tr('已导出 ', 'Exported ') + timeHM(state.exportedAt); }
   if (cls) box.classList.add(cls);
   if (textEl) textEl.textContent = text;
   box.title = text;
