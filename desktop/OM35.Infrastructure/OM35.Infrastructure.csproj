@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../OM35.Core/OM35.Core.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <EmbeddedResource Include="Excel/template.xlsx" />
+  </ItemGroup>
+</Project>

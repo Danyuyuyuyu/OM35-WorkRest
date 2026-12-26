@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="OM35.Core/OM35.Core.csproj" />
+  <Project Path="OM35.Infrastructure/OM35.Infrastructure.csproj" />
+  <Project Path="OM35.Desktop/OM35.Desktop.csproj" />
+  <Project Path="OM35.Tests/OM35.Tests.csproj" />
+</Solution>

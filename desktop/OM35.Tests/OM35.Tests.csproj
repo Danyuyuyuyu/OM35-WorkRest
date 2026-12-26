@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OM35.Desktop/OM35.Desktop.csproj" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.24" />
+  </ItemGroup>
+</Project>

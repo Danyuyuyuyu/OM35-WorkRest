@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="Domain/Defaults.json" />
+  </ItemGroup>
+</Project>

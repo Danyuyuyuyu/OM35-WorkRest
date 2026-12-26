@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>OM35</AssemblyName>
+    <ApplicationIcon>Brand.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OM35.Core/OM35.Core.csproj"/>
+    <ProjectReference Include="../OM35.Infrastructure/OM35.Infrastructure.csproj"/>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+</Project>
